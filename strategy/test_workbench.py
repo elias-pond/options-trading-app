@@ -1,0 +1,116 @@
+"""Offline HTTP tests for the local v2 workbench."""
+
+from contextlib import contextmanager
+from datetime import date, datetime, timezone
+from http.client import HTTPConnection
+import json
+from threading import Thread
+import unittest
+from unittest.mock import patch
+
+from data.feeds import DataUnavailable
+from strategy.workbench import create_server
+
+NOW = datetime(2026, 12, 10, 15, tzinfo=timezone.utc)
+FRIDAY = date(2026, 12, 11)
+
+
+class FixtureProvider:
+    def expirations(self, symbol):
+        return [date(2026, 12, 18), FRIDAY, date(2026, 12, 9)]
+
+
+@contextmanager
+def fixture_server(**kwargs):
+    with create_server(0, **kwargs) as server:
+        worker = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+        worker.start()
+        connection = HTTPConnection("127.0.0.1", server.server_port, timeout=3)
+        try:
+            yield connection
+        finally:
+            connection.close()
+            server.shutdown()
+            worker.join()
+
+
+def read_json(conn, method, route, *, payload=None, headers=None):
+    body = json.dumps(payload) if payload is not None else None
+    headers = dict(headers or {})
+    if body is not None:
+        headers.setdefault("Content-Type", "application/json")
+    conn.request(method, route, body, headers=headers)
+    response = conn.getresponse()
+    return response.status, json.loads(response.read())
+
+
+class WorkbenchTests(unittest.TestCase):
+    def test_serves_workbench_and_defaults_to_a_listed_weekly(self):
+        with fixture_server(provider_factory=FixtureProvider, clock=lambda: NOW) as conn:
+            conn.request("GET", "/")
+            response = conn.getresponse()
+            self.assertEqual(response.status, 200)
+            self.assertIn(b"Wheel Lab", response.read())
+            self.assertEqual(response.getheader("Cache-Control"), "no-store")
+            status, body = read_json(conn, "GET", "/api/expirations?symbol=aapl")
+        self.assertEqual(status, 200)
+        self.assertEqual(body["expirations"], ["2026-12-11", "2026-12-18"])
+        self.assertEqual(body["default_expiry"], "2026-12-11")
+
+    def test_holiday_weekly_falls_on_the_listed_thursday(self):
+        class HolidayProvider:
+            def expirations(self, symbol):
+                return [date(2026, 12, 23), date(2026, 12, 24), date(2026, 12, 31)]
+
+        with patch("strategy.workbench.is_trading_session", return_value=False):
+            now = lambda: datetime(2026, 12, 21, 15, tzinfo=timezone.utc)
+            with fixture_server(provider_factory=HolidayProvider, clock=now) as conn:
+                _, body = read_json(conn, "GET", "/api/expirations?symbol=AAPL")
+        self.assertEqual(body["default_expiry"], "2026-12-24")
+
+    def test_same_day_expiration_is_selectable_without_being_default(self):
+        now = lambda: datetime(2026, 12, 11, 15, tzinfo=timezone.utc)
+        with fixture_server(provider_factory=FixtureProvider, clock=now) as conn:
+            _, body = read_json(conn, "GET", "/api/expirations?symbol=AAPL")
+        self.assertIn("2026-12-11", body["expirations"])
+        self.assertEqual(body["default_expiry"], "2026-12-18")
+
+    def test_scan_passes_explicit_expiration_and_covered_shares(self):
+        recorded = []
+
+        def run_scan(provider, settings, asof):
+            recorded.append((settings, asof))
+            return {"status": "no_trade", "rejected": []}
+
+        with fixture_server(provider_factory=FixtureProvider, run_scan=run_scan, clock=lambda: NOW) as conn:
+            payload = {"symbol": "AAPL", "expiry": "2026-12-18", "kind": "C",
+                       "nav": 10000, "cash": 1000, "shares": 100}
+            status, body = read_json(conn, "POST", "/api/scan", payload=payload)
+        self.assertEqual((status, body["status"]), (200, "no_trade"))
+        self.assertEqual(recorded[0], ({**payload, "expiry": date(2026, 12, 18)}, NOW))
+
+    def test_unavailable_provider_is_an_explicit_error(self):
+        class OfflineProvider(FixtureProvider):
+            source = "fixture"
+
+            def chain(self, symbol, expiry):
+                raise DataUnavailable("No verified quote.")
+
+        with fixture_server(provider_factory=OfflineProvider, clock=lambda: NOW) as conn:
+            payload = {"symbol": "AAPL", "expiry": FRIDAY.isoformat(), "kind": "P",
+                       "nav": 10000, "cash": 10000, "shares": 0}
+            status, body = read_json(conn, "POST", "/api/scan", payload=payload)
+        self.assertEqual((status, body["status"]), (503, "error"))
+        self.assertEqual(body["error_code"], "LIVE_DATA_UNAVAILABLE")
+        self.assertFalse(body["candidates"])
+
+    def test_rejects_nonloopback_host_cross_origin_and_invalid_cash(self):
+        with fixture_server(provider_factory=FixtureProvider) as conn:
+            status, _ = read_json(conn, "GET", "/", headers={"Host": "remote.example"})
+            self.assertEqual(status, 403)
+            status, _ = read_json(conn, "POST", "/api/scan", payload={}, headers={"Origin": "https://remote.example"})
+            self.assertEqual(status, 403)
+            payload = {"symbol": "AAPL", "expiry": FRIDAY.isoformat(), "kind": "P",
+                       "nav": 10000, "cash": True, "shares": 0}
+            status, _ = read_json(conn, "POST", "/api/scan", payload=payload)
+        self.assertEqual(status, 400)
