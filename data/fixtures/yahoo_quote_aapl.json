@@ -1,0 +1,308 @@
+{
+ "quoteSummary": {
+  "result": [
+   {
+    "summaryDetail": {
+     "maxAge": 1,
+     "priceHint": {
+      "raw": 2,
+      "fmt": "2",
+      "longFmt": "2"
+     },
+     "previousClose": {
+      "raw": 354.05,
+      "fmt": "354.05"
+     },
+     "open": {
+      "raw": 353.56,
+      "fmt": "353.56"
+     },
+     "dayLow": {
+      "raw": 348.14,
+      "fmt": "348.14"
+     },
+     "dayHigh": {
+      "raw": 353.8446,
+      "fmt": "353.84"
+     },
+     "regularMarketPreviousClose": {
+      "raw": 354.05,
+      "fmt": "354.05"
+     },
+     "regularMarketOpen": {
+      "raw": 353.56,
+      "fmt": "353.56"
+     },
+     "regularMarketDayLow": {
+      "raw": 348.14,
+      "fmt": "348.14"
+     },
+     "regularMarketDayHigh": {
+      "raw": 353.8446,
+      "fmt": "353.84"
+     },
+     "dividendRate": {
+      "raw": 1.08,
+      "fmt": "1.08"
+     },
+     "dividendYield": {
+      "raw": 0.0031,
+      "fmt": "0.31%"
+     },
+     "exDividendDate": {
+      "raw": 1794441600,
+      "fmt": "2026-11-12"
+     },
+     "payoutRatio": {
+      "raw": 0.118,
+      "fmt": "11.80%"
+     },
+     "fiveYearAvgDividendYield": {
+      "raw": 0.46,
+      "fmt": "0.46"
+     },
+     "beta": {
+      "raw": 1.071,
+      "fmt": "1.07"
+     },
+     "trailingPE": {
+      "raw": 38.92486,
+      "fmt": "38.92"
+     },
+     "forwardPE": {
+      "raw": 33.318073,
+      "fmt": "33.32"
+     },
+     "volume": {
+      "raw": 30576722,
+      "fmt": "30.58M",
+      "longFmt": "30,576,722"
+     },
+     "regularMarketVolume": {
+      "raw": 30576722,
+      "fmt": "30.58M",
+      "longFmt": "30,576,722"
+     },
+     "averageVolume": {
+      "raw": 43220368,
+      "fmt": "43.22M",
+      "longFmt": "43,220,368"
+     },
+     "averageVolume10days": {
+      "raw": 38577510,
+      "fmt": "38.58M",
+      "longFmt": "38,577,510"
+     },
+     "averageDailyVolume10Day": {
+      "raw": 38577510,
+      "fmt": "38.58M",
+      "longFmt": "38,577,510"
+     },
+     "bid": {
+      "raw": 350.03,
+      "fmt": "350.03"
+     },
+     "ask": {
+      "raw": 355.97,
+      "fmt": "355.97"
+     },
+     "bidSize": {
+      "raw": 400,
+      "fmt": "400",
+      "longFmt": "400"
+     },
+     "askSize": {
+      "raw": 400,
+      "fmt": "400",
+      "longFmt": "400"
+     },
+     "marketCap": {
+      "raw": 5119251841024,
+      "fmt": "5.12T",
+      "longFmt": "5,119,251,841,024"
+     },
+     "nonDilutedMarketCap": {},
+     "yield": {},
+     "ytdReturn": {},
+     "qtdReturn": {},
+     "totalAssets": {},
+     "expireDate": {},
+     "strikePrice": {},
+     "openInterest": {},
+     "fiftyTwoWeekLow": {
+      "raw": 243.42,
+      "fmt": "243.42"
+     },
+     "fiftyTwoWeekHigh": {
+      "raw": 360.83,
+      "fmt": "360.83"
+     },
+     "allTimeHigh": {
+      "raw": 360.83,
+      "fmt": "360.83"
+     },
+     "allTimeLow": {
+      "raw": 0.049107,
+      "fmt": "0.05"
+     },
+     "fulldayPrice": {
+      "raw": 352.27,
+      "fmt": "352.27"
+     },
+     "fulldayChange": {
+      "raw": -5.319977,
+      "fmt": "-5.32"
+     },
+     "fulldayChangePercent": {
+      "raw": -0.01502606,
+      "fmt": "-1.50%"
+     },
+     "priceToSalesTrailing12Months": {
+      "raw": 10.691078,
+      "fmt": "10.69"
+     },
+     "fiftyDayAverage": {
+      "raw": 345.178,
+      "fmt": "345.18"
+     },
+     "twoHundredDayAverage": {
+      "raw": 307.8938,
+      "fmt": "307.89"
+     },
+     "trailingAnnualDividendRate": {
+      "raw": 1.06,
+      "fmt": "1.06"
+     },
+     "trailingAnnualDividendYield": {
+      "raw": 0.0029939273,
+      "fmt": "0.30%"
+     },
+     "navPrice": {},
+     "currency": "USD",
+     "fromCurrency": null,
+     "toCurrency": null,
+     "lastMarket": null,
+     "coinMarketCapLink": null,
+     "volume24Hr": {},
+     "volumeAllCurrencies": {},
+     "circulatingSupply": {},
+     "algorithm": null,
+     "maxSupply": {},
+     "totalSupply": {},
+     "startDate": {},
+     "tradeable": false,
+     "fullyDilutedValue": {},
+     "volume24HrMarketCapPercent": {}
+    },
+    "price": {
+     "maxAge": 1,
+     "preMarketChange": {},
+     "preMarketPrice": {},
+     "preMarketSource": "FREE_REALTIME",
+     "postMarketChangePercent": {
+      "raw": -0.009566512,
+      "fmt": "-0.96%"
+     },
+     "postMarketChange": {
+      "raw": -3.369995,
+      "fmt": "-3.37"
+     },
+     "postMarketTime": 1796864393,
+     "postMarketPrice": {
+      "raw": 348.9,
+      "fmt": "348.90"
+     },
+     "postMarketSource": "FREE_REALTIME",
+     "regularMarketChangePercent": {
+      "raw": -0.0050275396,
+      "fmt": "-0.50%"
+     },
+     "regularMarketChange": {
+      "raw": -1.78,
+      "fmt": "-1.78"
+     },
+     "regularMarketTime": 1796850001,
+     "priceHint": {
+      "raw": 2,
+      "fmt": "2",
+      "longFmt": "2"
+     },
+     "regularMarketPrice": {
+      "raw": 352.27,
+      "fmt": "352.27"
+     },
+     "regularMarketDayHigh": {
+      "raw": 353.8446,
+      "fmt": "353.84"
+     },
+     "regularMarketDayLow": {
+      "raw": 348.14,
+      "fmt": "348.14"
+     },
+     "regularMarketVolume": {
+      "raw": 30576722,
+      "fmt": "30.58M",
+      "longFmt": "30,576,722.00"
+     },
+     "averageDailyVolume10Day": {
+      "raw": 38577510,
+      "fmt": "38.58M",
+      "longFmt": "38,577,510"
+     },
+     "averageDailyVolume3Month": {
+      "raw": 43220368,
+      "fmt": "43.22M",
+      "longFmt": "43,220,368"
+     },
+     "regularMarketPreviousClose": {
+      "raw": 354.05,
+      "fmt": "354.05"
+     },
+     "regularMarketSource": "FREE_REALTIME",
+     "regularMarketOpen": {
+      "raw": 353.56,
+      "fmt": "353.56"
+     },
+     "strikePrice": {},
+     "openInterest": {},
+     "fulldayChangePercent": {
+      "raw": -0.01502606,
+      "fmt": "-1.50%"
+     },
+     "fulldayChange": {
+      "raw": -5.319977,
+      "fmt": "-5.32"
+     },
+     "fulldayPrice": {
+      "raw": 352.27,
+      "fmt": "352.27"
+     },
+     "exchange": "NMS",
+     "exchangeName": "NasdaqGS",
+     "exchangeDataDelayedBy": 15,
+     "marketState": "PREPRE",
+     "quoteType": "EQUITY",
+     "symbol": "AAPL",
+     "underlyingSymbol": null,
+     "shortName": "Apple Inc.",
+     "longName": "Apple Inc.",
+     "currency": "USD",
+     "quoteSourceName": "Nasdaq Real Time Price",
+     "currencySymbol": "$",
+     "fromCurrency": null,
+     "toCurrency": null,
+     "lastMarket": null,
+     "volume24Hr": {},
+     "volumeAllCurrencies": {},
+     "circulatingSupply": {},
+     "marketCap": {
+      "raw": 5119251841024,
+      "fmt": "5.12T",
+      "longFmt": "5,119,251,841,024.00"
+     }
+    }
+   }
+  ],
+  "error": null
+ }
+}

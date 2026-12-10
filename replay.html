@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Wheel Lab</title>
+<style>
+:root{color-scheme:dark;--bg:#101010;--panel:#191919;--fg:#f0f0f0;--muted:#b6b6b6;--line:#4c4c4c;--mono:ui-monospace,Consolas,monospace}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,sans-serif}main{max-width:1100px;margin:auto;padding:32px 20px 64px}header{border-top:1px solid var(--fg);padding-top:12px}.tag,label,small{font:13px/1.5 var(--mono);color:var(--muted)}.tag{letter-spacing:.08em}h1{font-size:clamp(52px,10vw,104px);letter-spacing:-.085em;line-height:1;margin:18px 0}h2{font-size:22px;margin:0 0 12px}p{margin:8px 0}section,details.guide{border-top:1px solid var(--line);margin-top:26px;padding-top:18px}.row{display:flex;gap:10px 16px;flex-wrap:wrap;align-items:end}.split{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.panel{padding:16px;background:var(--panel);border:1px solid var(--line);overflow-wrap:anywhere}label{display:grid;gap:4px}input,button,textarea{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--muted);padding:7px 10px;border-radius:3px}input[type=number]{width:112px}input[type=range]{width:min(100%,340px);padding:3px;accent-color:var(--fg)}button,summary{cursor:pointer}button.primary{background:var(--fg);color:var(--bg)}button:disabled{opacity:.5;cursor:default}:focus-visible{outline:2px solid var(--fg);outline-offset:3px}textarea{width:100%;font:13px var(--mono)}svg{width:100%;display:block;color:var(--fg)}.money{font:clamp(22px,4vw,34px) var(--mono)}.muted,dt{color:var(--muted)}dl{display:grid;grid-template-columns:1fr auto;gap:4px 12px}dd{margin:0;text-align:right;font-family:var(--mono)}li{margin:4px 0}code{font-family:var(--mono)}@media(max-width:620px){.split{grid-template-columns:1fr}}
+@media(prefers-color-scheme:light){:root{color-scheme:light;--bg:#f6f6f6;--panel:#fff;--fg:#131313;--muted:#565656;--line:#bdbdbd}}
+</style>
+<main><header><div class="tag">RESEARCH TERMINAL / PAPER ONLY</div><h1>Wheel Lab<span aria-hidden="true">.</span></h1><p>Compare a fixed-delta options wheel with a scenario-based selector, one decision at a time.</p><p id="source" class="tag">SYNTHETIC DEMO • NOT MARKET PERFORMANCE</p></header>
+<noscript>Download this file and open it in a browser with JavaScript enabled to run the simulator.</noscript>
+<section><h2>Replay settings</h2><div class="row"><label>Starting cash ($)<input id="cash" type="number" min="1" max="10000000" step=".01" value="6500"></label><label>Put cap (% of NAV)<input id="cap" type="number" min="0" max="100" step=".01" value="25"></label><label>Cash reserve (%)<input id="reserve" type="number" min="0" max="100" step=".01" value="10"></label><label>Gap budget (%)<input id="gap" type="number" min="0" max="100" step=".01" value="5"></label><label>Fee per sale ($)<input id="fee" type="number" min="0" max="100" step=".01" value="0.10"></label><button type="button" class="primary" id="run">Run replay</button><button type="button" id="demo">Use demo data</button></div><p id="status" role="status"></p></section>
+<section><h2>Net liquidation value</h2><p class="muted" id="legend">Solid: fixed delta · Dashed: scenario edge · Dotted: starting cash</p><svg id="chart" viewBox="0 0 760 225" role="img" aria-label="Replay equity chart"></svg><div id="metrics" class="split"></div></section>
+<section><h2>Decision ledger</h2><div class="row"><button type="button" id="prev">Previous</button><button type="button" id="next">Next</button><button type="button" id="end">Jump to end</button></div><label>Replay step<input type="range" id="step" min="0" max="0" value="0"></label><p id="clock" aria-live="polite"></p><div class="split" id="ledger"></div></section>
+<details class="guide"><summary>Import your own replay JSON</summary><p>Load the demo JSON into the editor to see the format. Import is local and does not verify the source or whether prices were available at the time.</p><div class="row"><button type="button" id="example">Show demo JSON</button><label>Open JSON file<input type="file" id="file" accept=".json,application/json"></label><button type="button" id="load">Run pasted JSON</button></div><p id="importStatus" role="status"></p><label>Replay JSON<textarea id="raw" rows="8" spellcheck="false" placeholder="Paste JSON here"></textarea></label><p>Use integer cents for all prices, UTC timestamps ending in Z, explicit 100-share standard deliverables, signed delta in basis points, and one non-overlapping expiry per week. Signal and fill each need their own spot map and chain. Supply an unadjusted settlement spot even for shares carried from earlier weeks. Scenarios are equal-weight expiration prices by symbol and must be produced before the signal. If omitted, the scenario selector will skip. Optional <code>exercise</code> overrides the expiry decision for the named symbol and option side in a stress replay.</p></details>
+<details class="guide"><summary>Model, assumptions, and market data</summary><ul><li>One 100-share lot, no leverage. Sell an out-of-the-money put when flat or a covered call on the shares already held. Both selectors require 10–30 absolute delta, a positive bid with size, a 0–30 second quote age, and a spread no greater than 10 cents or 20% of midpoint, whichever is smaller.</li><li>Put collateral cannot exceed the configured cap. Cash must also cover the reserve and fee without using the incoming premium. The gap filter tests a 25% spot drop at expiry net of credit. It does not bound actual losses. Cap and gap settings screen new puts; they do not limit losses on shares held.</li><li>Fixed delta picks the closest strike to 20 absolute delta. Scenario edge ranks net bid credit minus mean intrinsic payoff and rejects nonpositive edge or more than 20% scenario breaches. On calls, the comparison is against holding the shares uncovered. Delta is not assignment probability. No forecasting model is fitted here.</li><li>Recheck only the chosen contract on a later snapshot, then simulate a sale at the bid. No fallback if that contract fails. Mark the open short at the entry ask. After that, the next mark is settlement, so drawdown between snapshots is invisible. Expiry exercise is modeled as strictly in the money unless explicitly overridden. No early exercise, dividends, interest, taxes, corporate actions, or settlement delays are modeled in this web replay.</li><li>To move beyond the fixture, first obtain a small historical chain sample with timestamped bid/ask and size, point-in-time delta, verified deliverables and unadjusted underlying spot/expiry prices. Cboe Option Quote Intervals is one candidate: <code>https://datashop.cboe.com/option-quote-intervals</code>. Confirm timestamp semantics before applying the 30-second quote-age rule; a snapshot timestamp alone is not quote age. A live scanner would need a separate authorized data adapter. No MCP, broker credentials, or external charting service is needed for this app.</li></ul></details>
+</main>
+<script>
+'use strict';
+const LOT=100, DAY=86400000, own=(o,k)=>Object.hasOwn(o,k), fmt=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}), usd=c=>fmt.format(c/100);
+const names=['Fixed 20 delta','Scenario edge'];
+const isObj=x=>x!==null&&typeof x==='object'&&!Array.isArray(x), int=(v,min=0,max=100000000)=>Number.isSafeInteger(v)&&v>=min&&v<=max;
+const symbol=s=>/^[A-Z0-9][A-Z0-9.\-]{0,11}$/.test(s), time=s=>typeof s==='string'&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString()===s.replace(/(?<!\.\d{3})Z$/,'.000Z');
+const day=s=>typeof s==='string'&&/^\d{4}-\d\d-\d\d$/.test(s)&&time(s+'T00:00:00Z');
+const key=q=>`${q.symbol}/${q.kind}/${q.expiry}/${q.strike}`;
+function validate(d){
+ const check=(x,m)=>{if(!x)throw Error(m)};
+ check(isObj(d)&&Array.isArray(d.weeks)&&d.weeks.length>0&&d.weeks.length<=260,'Provide 1 to 260 weeks.');
+ let last='';const held=new Set();
+ for(const [i,w] of d.weeks.entries()){
+  const at=`Week ${i+1}: `, ok=(x,m)=>check(x,at+m);
+  ok(isObj(w)&&day(w.expiry),'invalid expiry date.');
+  ok(isObj(w.signal)&&isObj(w.fill)&&time(w.signal.at)&&time(w.fill.at),'snapshots require UTC ISO timestamps.');
+  const s=w.signal.at.slice(0,10), f=w.fill.at.slice(0,10);
+  ok(s>last&&Date.parse(w.fill.at)>Date.parse(w.signal.at)&&f<w.expiry&&(Date.parse(w.expiry)-Date.parse(s))/DAY<=7,'require non-overlapping weeks and later fill before expiry (within 7 days of signal).');last=w.expiry;
+  const spots=o=>isObj(o)&&Object.entries(o).every(([k,v])=>symbol(k)&&int(v));
+  ok(spots(w.settlement),'invalid settlement spot map.');
+  for(const snap of [w.signal,w.fill]){
+   ok(spots(snap.spots)&&Array.isArray(snap.quotes)&&snap.quotes.length<=5000,'invalid snapshot spots or quotes.');const seen=new Set();
+   for(const q of snap.quotes){
+    ok(isObj(q)&&typeof q.symbol==='string'&&symbol(q.symbol)&&['P','C'].includes(q.kind)&&day(q.expiry)&&int(q.strike,1)&&int(q.bid)&&int(q.ask)&&int(q.size)&&int(q.delta,-10000,10000)&&time(q.at)&&typeof q.standard==='boolean','invalid quote fields.');
+    ok(!seen.has(key(q)),'duplicate contract in a snapshot.');seen.add(key(q));
+    if(q.kind==='P'&&q.standard&&q.expiry===w.expiry)held.add(q.symbol);
+   }
+  }
+  for(const k of held)ok([w.signal.spots,w.fill.spots,w.settlement].every(o=>own(o,k)),`missing spot for possible holding ${k}.`);
+  if(w.scenarios!==undefined)ok(isObj(w.scenarios)&&Object.entries(w.scenarios).every(([k,a])=>symbol(k)&&Array.isArray(a)&&a.length<=10000&&a.every(p=>int(p))),'invalid scenario map.');
+  if(w.exercise!==undefined){const a=w.exercise;ok(isObj(a)&&typeof a.symbol==='string'&&symbol(a.symbol)&&['P','C'].includes(a.kind)&&typeof a.assigned==='boolean','invalid exercise override.');}
+ }return d;
+}
+const intrinsic=(q,p)=>LOT*Math.max(0,q.kind==='P'?q.strike-p:p-q.strike);
+const contract=q=>`${q.symbol} ${usd(q.strike)} ${q.kind==='P'?'put':'call'}`;
+function screen(q,snap,w,b,c,mode){
+ const reject=why=>({q,why}), p=snap.spots[q.symbol], nav=b.cash+(b.stock?LOT*snap.spots[b.stock]:0), delta=Math.abs(q.delta), credit=LOT*q.bid-c.fee;
+ if(q.expiry!==w.expiry)return reject('Different expiry');
+ if(!q.standard)return reject('Not a verified standard 100-share contract');
+ if(b.stock?(q.kind!=='C'||q.symbol!==b.stock):q.kind!=='P')return reject(b.stock?'Not a call on held shares':'Cash sleeve needs a put');
+ if(!(p>0&&(q.kind==='P'?q.strike<p:q.strike>p)))return reject('Not out of the money, or spot missing');
+ if(delta<1000||delta>3000||(q.kind==='P'?q.delta>=0:q.delta<=0))return reject('Outside signed 10–30 delta band');
+ if(q.bid<=0||q.ask<q.bid||q.size<1)return reject('No valid bid, ask or bid size');
+ const age=Date.parse(snap.at)-Date.parse(q.at), sp=q.ask-q.bid;
+ if(age<0||age>30000)return reject('Quote is stale or future-dated');
+ if(sp>10||10*sp>q.ask+q.bid)return reject('Bid/ask spread too wide');
+ if(credit<=0)return reject('Fee consumes bid credit');
+ const collateral=LOT*q.strike;
+ if(q.kind==='P'){
+  if(collateral*10000>nav*c.cap)return reject(`Collateral ${usd(collateral)} exceeds put cap (${usd(nav*c.cap/10000)})`);
+  if((collateral+c.fee)*10000+nav*c.reserve>b.cash*10000)return reject('Insufficient cash after reserve and fee');
+  if((intrinsic(q,.75*p)-credit)*10000>nav*c.gap)return reject('25% down-gap loss exceeds budget');
+ }
+ let edge=null,breach=null,edgeNum=0,n=1;
+ if(mode===1){
+  const a=w.scenarios?.[q.symbol];if(!a?.length)return reject('No supplied price scenarios');
+  let sum=0,hits=0;for(const x of a){const v=intrinsic(q,x);sum+=v;hits+=Number(v>0);}
+  n=a.length;edgeNum=credit*n-sum;edge=edgeNum/n;breach=hits/n;
+  if(edgeNum<=0||hits*5>n)return reject(`Edge ${usd(edge)}, breach ${(100*breach).toFixed(1)}%; requires positive edge and ≤20% breach`);
+ }
+ return {q,credit,edge,breach,edgeNum,n,rank:Math.abs(delta-2000)};
+}
+function replay(d,c,mode){
+ const b={cash:c.cash,stock:null,short:null};const rows=[];
+ const push=(at,phase,title,note,spots={},audit=[])=>{const collateral=b.short?.kind==='P'?LOT*b.short.strike:0;rows.push({at,phase,title,note,audit,cash:b.cash,stock:b.stock,collateral,free:b.cash-collateral,nav:b.cash+(b.stock?LOT*spots[b.stock]:0)-(b.short?LOT*b.short.ask:0)});};
+ push('','Opening balance','Ready','No shares or short contracts.');
+ for(const w of d.weeks){
+  const snapshot=w.signal, audit=snapshot.quotes.map(q=>screen(q,snapshot,w,b,c,mode));
+  const ranked=audit.filter(a=>!a.why).sort((a,b)=>(mode?Number(BigInt(b.edgeNum)*BigInt(a.n)-BigInt(a.edgeNum)*BigInt(b.n)):a.rank-b.rank)||a.q.strike-b.q.strike||a.q.symbol.localeCompare(b.q.symbol)||b.q.bid-a.q.bid);
+  const pick=ranked[0], rationale=a=>mode?`Modeled edge ${usd(a.edge)}; ${(100*a.breach).toFixed(1)}% scenario breach.`:`Absolute delta ${(Math.abs(a.q.delta)/10000).toFixed(2)}, closest to 0.20 among eligible contracts.`;
+  push(snapshot.at,'Signal',pick?`Select ${contract(pick.q)}`:(b.stock?'Hold shares':'Stay in cash'),pick?rationale(pick):'No eligible contract at the signal.',snapshot.spots,audit.map(a=>`${contract(a.q)} · ${a.q.expiry}: ${a.why||(a===pick?'Selected. ':'Eligible, lower rank. ')+(mode?rationale(a):`Absolute delta ${(Math.abs(a.q.delta)/10000).toFixed(2)}.`)}`));
+  const q=pick&&w.fill.quotes.find(q=>key(q)===key(pick.q)), f=q&&screen(q,w.fill,w,b,c,mode);
+  if(f&&!f.why){b.short=q;b.cash+=f.credit;push(w.fill.at,'Fill',`Sell ${contract(q)}`,`Simulated bid ${usd(q.bid)}; net credit ${usd(f.credit)} after fee. Marked at ${usd(q.ask)} ask.${mode?' '+rationale(f):''}`,w.fill.spots);}
+  else push(w.fill.at,'Fill','No sale',!pick?'Nothing selected at signal.':!f?'Selected contract missing from later snapshot.':f.why,w.fill.spots);
+  let title=b.stock?'Carry 100 shares':'Carry cash', note='No short option to settle.';
+  if(b.short){const q=b.short,p=w.settlement[q.symbol],ov=w.exercise?.symbol===q.symbol&&w.exercise.kind===q.kind;
+   const assigned=ov?w.exercise.assigned:intrinsic(q,p)>0;
+   if(assigned){b.cash+=(q.kind==='P'?-1:1)*LOT*q.strike;b.stock=q.kind==='P'?q.symbol:null;}
+   title=assigned?(q.kind==='P'?'Put assigned: buy 100 shares':'Call assigned: deliver 100 shares'):'Option expires unexercised';
+   note=`${contract(q)} · settlement spot ${usd(p)}.${ov?' Explicit exercise override.':''}`;b.short=null;
+  }
+  push(w.expiry,'Expiry',title,note,w.settlement);
+ }return rows;
+}
+function fixture(){
+ const weeks=[];
+ for(const [i,spot,terminal,scenarios,chain] of [
+ [0,1700,1500,[1650,1700,1750,1800,1590],[['P',1600,25,-2000],['P',1575,22,-1300],['P',1650,30,-2500]]],
+ [1,1550,1750,[1500,1550,1600,1650,1710],[['C',1700,25,2000],['C',1750,17,1000],['C',1675,30,2700]]],
+ [2,1800,1760,[1620,1700,1770,1820,1850],[['P',1650,30,-2000],['P',1600,21,-1700]]],
+ [3,1720,1680,[1400,1540,1600,1730,1780],[['P',1600,35,-2000]]]
+ ]){
+ const base=Date.UTC(2026,0,5+i*7,20,30), expiry=new Date(base+4*DAY).toISOString().slice(0,10);
+ const snap=(ms,later)=>{const at=new Date(ms).toISOString();return {at,spots:{SYN:spot},quotes:chain.map(([kind,strike,bid,delta])=>({symbol:'SYN',kind,strike,expiry,bid:bid-Number(later),ask:bid+4-Number(later)+(i===2&&later?20:0),delta,size:1,standard:true,at}))};};
+ weeks.push({expiry,signal:snap(base,false),fill:snap(base+60000,true),settlement:{SYN:terminal},scenarios:{SYN:scenarios}});
+ }return {weeks};
+}
+const $=id=>document.getElementById(id), set=(id,s)=>{$(id).textContent=s;};
+let data=validate(fixture()), source='synthetic', runs=[], step=0;
+function settings(){
+ const read=id=>{const el=$(id);if(!el.value||!el.checkValidity())throw Error(`Check ${el.closest('label').textContent.trim()}.`);return Math.round(el.valueAsNumber*100);};
+ return {cash:read('cash'),cap:read('cap'),reserve:read('reserve'),gap:read('gap'),fee:read('fee')};
+}
+function el(tag,text,cls){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;}
+function list(pairs){const d=el('dl');for(const [k,v] of pairs)d.append(el('dt',k),el('dd',v));return d;}
+function chart(){
+ const svg=$('chart'), points=runs.flat().map(r=>r.nav), lo=Math.min(...points), hi=Math.max(...points), pad=Math.max(100,(hi-lo)*.12);
+ const x=i=>110+i/(runs[0].length-1)*625, y=v=>18+175*(hi+pad-v)/(hi-lo+2*pad);
+ svg.replaceChildren();
+ function draw(tag,attrs,txt){const n=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,v);if(txt)n.textContent=txt;svg.append(n);}
+ for(const v of new Set([lo,(lo+hi)/2,hi])){draw('line',{x1:108,x2:735,y1:y(v),y2:y(v),stroke:'var(--line)'});draw('text',{x:103,y:y(v)+4,fill:'currentColor','text-anchor':'end','font-size':13},usd(v));}
+ const base=y(runs[0][0].nav);draw('line',{x1:110,x2:735,y1:base,y2:base,stroke:'var(--muted)','stroke-dasharray':'2 5'});
+ runs.forEach((r,i)=>draw('polyline',{points:r.map((a,j)=>`${x(j)},${y(a.nav)}`).join(' '),stroke:i?'var(--muted)':'currentColor','stroke-width':i?2:3,'stroke-dasharray':i?'5 5':'none',fill:'none'}));
+ draw('line',{x1:x(step),x2:x(step),y1:12,y2:195,stroke:'var(--muted)','stroke-dasharray':'3 4'});
+ runs.forEach((r,i)=>draw('circle',{cx:x(step),cy:y(r[step].nav),r:i?3:6,fill:i?'var(--muted)':'currentColor'}));
+ draw('text',{x:110,y:219,fill:'currentColor','font-size':14},'Start');
+ draw('text',{x:735,y:219,fill:'currentColor','font-size':14,'text-anchor':'end'},'Final expiry');
+ svg.setAttribute('aria-label',`Equity chart. At selected step: fixed delta ${usd(runs[0][step].nav)}, scenario edge ${usd(runs[1][step].nav)}.`);
+}
+function render(){
+ const max=runs[0].length-1, r=runs[0][step];$('step').max=max;$('step').value=step;$('prev').disabled=step===0;$('next').disabled=$('end').disabled=step===max;
+ set('clock',`Step ${step} / ${max} · ${r.phase}${r.at?' · '+r.at.replace('T',' ').replace(/\.000Z$/,' UTC').replace(/Z$/,' UTC'):''}`);
+ const panels=runs.map((rows,i)=>{const a=rows[step], p=el('article',undefined,'panel');p.append(el('h2',names[i]),el('p',a.title),el('p',a.note,'muted'),list([['Net liquidation value',usd(a.nav)],['Cash balance',usd(a.cash)],['Put collateral',usd(a.collateral)],['Unencumbered cash',usd(a.free)],['Shares',a.stock?`100 ${a.stock}`:'0']]));
+  if(a.audit.length){const d=el('details'), l=el('ul');d.append(el('summary',`Inspect ${a.audit.length} candidates`));for(const why of a.audit)l.append(el('li',why));d.append(l);p.append(d);}return p;});$('ledger').replaceChildren(...panels);
+ $('metrics').replaceChildren(...runs.map((rows,i)=>{const base=rows[0].nav,last=rows.at(-1).nav;let peak=base,dd=0;for(const r of rows){peak=Math.max(peak,r.nav);dd=Math.max(dd,(peak-r.nav)/peak);}const p=el('article',undefined,'panel');p.append(el('small',names[i]),el('p',usd(last),'money'),list([['Replay return',`${(100*(last-base)/base).toFixed(2)}%`],['Drawdown at sampled marks',`${(100*dd).toFixed(2)}%`],['Sales / weeks',`${rows.filter(r=>r.phase==='Fill'&&r.title.startsWith('Sell')).length} / ${(rows.length-1)/3}`]]));return p;}));chart();
+}
+function run(newData=data,newSource=source){
+ const c=settings(), result=[replay(newData,c,0),replay(newData,c,1)];data=newData;source=newSource;runs=result;step=0;render();
+ set('source',source==='synthetic'?'SYNTHETIC DEMO • NOT MARKET PERFORMANCE':'IMPORTED INPUTS • SOURCE AND PERFORMANCE NOT VALIDATED');
+ set('status',`Replayed ${data.weeks.length} weeks. Use Next to inspect each decision.`);
+}
+function guarded(fn,id='status'){try{fn();}catch(e){set(id,`Could not run: ${e.message} Previous results unchanged.`);}}
+function move(n){step=n;render();}
+$('prev').onclick=()=>move(step-1);$('next').onclick=()=>move(step+1);$('end').onclick=()=>move(runs[0].length-1);$('step').oninput=e=>move(Number(e.target.value));
+$('run').onclick=()=>guarded(()=>run());$('demo').onclick=()=>guarded(()=>{run(fixture(),'synthetic');set('importStatus','');});
+$('example').onclick=()=>{$('raw').value=JSON.stringify(fixture(),null,2);set('importStatus','Demo JSON loaded into editor.');};
+function importText(s){if(s.length>5000000)throw Error('Limit JSON to 5 MB.');run(validate(JSON.parse(s)),'imported');set('importStatus','Local file data replayed; provenance not verified.');}
+$('load').onclick=()=>guarded(()=>importText($('raw').value),'importStatus');
+$('file').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{if(f.size>5000000)throw Error('Limit JSON to 5 MB.');const s=await f.text();$('raw').value=s;importText(s);}catch(e){set('importStatus',`Could not import: ${e.message} Previous results unchanged.`);}finally{$('file').value='';}};
+run();
+</script>
+</html>
