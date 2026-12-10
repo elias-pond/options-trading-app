@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+node_modules/
+data/.cache/
+artifacts/
+.env
+.env.*
+!.env.example
+HANDOFF.md
