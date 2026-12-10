@@ -9,8 +9,8 @@
 </style></head><body><header><strong>OPTIONISM.AI</strong><span>Options research · Local workspace</span></header><main>
 <h1>Options scanner</h1><p>Screen cash-secured puts and covered calls for a listed expiration.</p>
 <div class="connection">
-  <button type="button" id="check-connection">Check OpenD connection</button>
-  <span id="connection-status" class="muted" role="status">OpenD status unchecked.</span>
+  <button type="button" id="check-connection">Check Tradier connection</button>
+  <span id="connection-status" class="muted" role="status">Tradier status unchecked.</span>
 </div>
 <div class="layout"><section class="panel"><h2>Scan settings</h2><form id="form">
 <label for="symbol">Underlying symbols</label><div class="ticker"><input id="symbol" maxlength="100" placeholder="e.g. AAPL, MSFT" autocomplete="off" aria-describedby="symbol-help" required><button type="button" id="load">Load dates</button></div>
@@ -101,7 +101,7 @@ byId('check-connection').addEventListener('click', async event => {
   const button = event.currentTarget;
   const connection = byId('connection-status');
   button.disabled = true;
-  connection.textContent = 'Checking OpenD…';
+  connection.textContent = 'Checking Tradier…';
   try {
     const data = await request('/api/connection');
     connection.textContent = data.message;
@@ -146,10 +146,10 @@ async function request(url, options) {
   return data;
 }
 
-function addNotes(title, rows, parent = output) {
+function addNotes(title, rows, parent = output, expanded = false) {
   if (!Array.isArray(rows) || rows.length === 0) return;
   const section = item('details', '', parent);
-  section.open = title === 'Coverage notes';
+  section.open = title === 'Coverage notes' || expanded;
   item('summary', title + ' (' + rows.length + ')', section);
   const list = item('ul', '', section);
   for (const row of rows) item('li', row, list);
@@ -193,8 +193,10 @@ function renderScan(data, parent = output, updateStatus = true) {
   if (Array.isArray(data.rejected)) {
     addNotes('Rejected contracts', data.rejected.map(row => {
       const contract = row.contract_symbol || money(row.strike);
-      return contract + ' \u00b7 ' + (row.rejections || []).join(', ');
-    }), parent);
+      const reasons = (row.rejections || []).map(reason => reason === 'DELIVERABLE_UNVERIFIED'
+        ? 'DELIVERABLE_UNVERIFIED (100-share deliverable could not be verified)' : reason);
+      return contract + ' \u00b7 ' + reasons.join(', ');
+    }), parent, error);
   }
 }
 

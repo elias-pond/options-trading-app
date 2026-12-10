@@ -17,6 +17,8 @@ FRIDAY = date(2026, 12, 11)
 
 
 class FixtureProvider:
+    source = "fixture provider"
+
     def expirations(self, symbol):
         return [date(2026, 12, 18), FRIDAY, date(2026, 12, 9)]
 
@@ -46,20 +48,20 @@ def read_json(conn, method, route, *, payload=None, headers=None):
 
 
 class WorkbenchTests(unittest.TestCase):
-    def test_connection_reports_open_d_setup_error(self):
+    def test_connection_reports_provider_setup_error(self):
         def unavailable():
             return {
-                "status": "error", "code": "OPEND_SIGN_IN_REQUIRED",
-                "message": "Sign in privately in the OpenD app.", "source": "OpenD",
+                "status": "error", "code": "TRADIER_TOKEN_MISSING",
+                "message": "Set TRADIER_API_TOKEN in the server environment.", "source": "Tradier",
             }
 
         with fixture_server(check_connection=unavailable) as conn:
             status, body = read_json(conn, "GET", "/api/connection")
         self.assertEqual(status, 503)
-        self.assertEqual(body["code"], "OPEND_SIGN_IN_REQUIRED")
+        self.assertEqual(body["code"], "TRADIER_TOKEN_MISSING")
 
     def test_connection_returns_quote_session_state(self):
-        result = {"status": "ok", "message": "Quote rights remain unverified.", "source": "OpenD"}
+        result = {"status": "ok", "message": "Quote rights remain unverified.", "source": "Tradier"}
         with fixture_server(check_connection=lambda: result) as conn:
             status, body = read_json(conn, "GET", "/api/connection")
         self.assertEqual((status, body), (200, result))
@@ -75,6 +77,7 @@ class WorkbenchTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(body["expirations"], ["2026-12-11", "2026-12-18"])
         self.assertEqual(body["default_expiry"], "2026-12-11")
+        self.assertEqual(body["source"], "fixture provider")
 
     def test_holiday_weekly_falls_on_the_listed_thursday(self):
         class HolidayProvider:

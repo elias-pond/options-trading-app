@@ -1,5 +1,21 @@
 # Wheel Lab v2 development handoff
 
+## Tradier integration in progress
+
+The workbench defaults to the Tradier production API. Set `TRADIER_API_TOKEN`
+in the shell that starts the server. The key must remain local and must never
+be committed or included in logs. Check the connection and load expirations to
+test authentication. The adapter can retrieve the underlying quote and option
+chain, but live ranking remains disabled while quote entitlement, physical
+deliverables, and a confirmed earnings and dividend calendar are unverified.
+There is no evidence yet that a complete Tradier-backed scan works.
+
+Tradier describes its data as supporting trading in a Tradier brokerage
+account. Confirm whether the intended manual trading workflow is permitted.
+Historical option data for expired contracts needs a separate source.
+
+The remainder of this handoff describes the previous Futu milestone.
+
 Wheel Lab is a local, read-only scanner for cash-secured puts and covered calls.
 The user places trades manually. The v2 screen uses a monochrome theme and
 defaults to a listed weekly expiration, with an override for any listed date.

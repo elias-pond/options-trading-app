@@ -15,10 +15,11 @@ from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo
 
 from data.feeds import MarketDataError, is_trading_session
-from data.futu import FutuMarketData, connection_status
+from data.futu import FutuMarketData
+from data.tradier import TradierMarketData, connection_status
 
 _HOST = "127.0.0.1"
-_SOURCE = FutuMarketData.source
+_SOURCE = TradierMarketData.source
 _ET = ZoneInfo("America/New_York")
 _HTML = Path(__file__).with_suffix(".html")
 _LOG = logging.getLogger(__name__)
@@ -128,7 +129,7 @@ def _batch_input(payload: object) -> tuple[list[str], dict]:
     return symbols, settings
 
 
-def create_server(port: int = 8766, *, provider_factory=FutuMarketData, clock=_now,
+def create_server(port: int = 8766, *, provider_factory=TradierMarketData, clock=_now,
                   run_scan=None, check_connection=connection_status):
     """Create a loopback-only server with injectable data and valuation time."""
     html = _HTML.read_bytes()
@@ -212,7 +213,7 @@ def create_server(port: int = 8766, *, provider_factory=FutuMarketData, clock=_n
             except ValueError as exc:
                 self._error(HTTPStatus.BAD_REQUEST, "EXPIRATIONS_UNAVAILABLE", str(exc))
             else:
-                self._json(HTTPStatus.OK, {"status": "ok", "symbol": symbol, "source": _SOURCE, **dates})
+                self._json(HTTPStatus.OK, {"status": "ok", "symbol": symbol, "source": getattr(provider, "source", _SOURCE), **dates})
 
         def do_POST(self) -> None:
             if not self._local_request():
