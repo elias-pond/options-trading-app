@@ -61,8 +61,8 @@ python -m unittest test_engine test_engine_models data.test_futu strategy.test_w
 python -m unittest discover -s . -p "test_*.py"
 ```
 
-The new offline suites passed and the workbench rendered at desktop and mobile
-widths. The full suite had pre-existing errors in the environment because
-`exchange_calendars` could not be installed. The numerical fit was untested
-because SciPy was unavailable. OpenD was unreachable, so live quote coverage
-and entitlements remain unverified.
+GitHub Actions installed the model dependencies and passed all 251 tests,
+including both synthetic numerical tests. The workbench showed OpenD setup
+errors and simulated connection success at desktop and mobile widths.
+OpenD was unreachable locally, so live quote coverage and entitlements remain
+unverified. [Full test run](https://github.com/elias-pond/options-trading-app/actions/runs/48484693388)
