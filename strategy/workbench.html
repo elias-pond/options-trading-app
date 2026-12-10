@@ -6,8 +6,15 @@
 .connection .muted { overflow-wrap: anywhere; }
 .sandbox-controls { margin-top: 20px; padding-top: 4px; border-top: 1px solid #333; }
 .sandbox-controls button { margin-top: 10px; }
+.panel { min-width: 0; }
+.table-scroll { max-width: 100%; overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; text-align: left; }
+th, td { padding: 12px 10px; border-bottom: 1px solid #333; white-space: nowrap; }
+th { color: #bbb; font-weight: 500; }
+td:first-child { white-space: normal; overflow-wrap: anywhere; }
+.table-note { font-size: 13px; }
 </style></head><body><header><strong>OPTIONISM.AI</strong><span>Options research · Local workspace</span></header><main>
-<h1>Options scanner</h1><p>Screen cash-secured puts and covered calls for a listed expiration.</p>
+<h1>Options scanner</h1><p>Explore cash-secured puts and covered calls for a listed expiration.</p>
 <div class="connection">
   <button type="button" id="check-connection">Check Tradier connection</button>
   <span id="connection-status" class="muted" role="status">Tradier status unchecked.</span>
@@ -19,7 +26,7 @@
 <label for="expiry">Expiration</label><select id="expiry" required><option value="">Load available dates</option></select>
 <div class="row"><div><label for="nav">Account value ($)</label><input id="nav" type="number" min="0.01" step="any" placeholder="Account value" required></div><div><label for="cash">Settled cash ($)</label><input id="cash" type="number" min="0" step="any" placeholder="Available cash" required></div></div>
 <label for="shares">Unencumbered shares of this symbol</label><input id="shares" type="number" min="0" step="1" value="0">
-<button class="primary" id="scan" type="submit">Scan contracts</button></form>
+<button class="primary" id="scan" type="submit">Explore contracts</button></form>
 <div class="sandbox-controls">
   <label for="sandbox-expiry">Example expiration date</label><input id="sandbox-expiry" type="date">
   <button type="button" id="sandbox">Try offline example</button>
@@ -210,6 +217,119 @@ function renderBatch(data, message) {
   }
 }
 
+const reasonDescriptions = {
+  DELIVERABLE_UNVERIFIED: 'Contract deliverable unverified',
+  LIVE_ENTITLEMENT_UNVERIFIED: 'Live data entitlement unverified',
+  EARNINGS_UNVERIFIED: 'Earnings date unverified',
+  DIVIDEND_UNVERIFIED: 'Dividend date unverified',
+  MODEL_FILTERS_NOT_APPLIED: 'Model filters not applied',
+  HYPOTHETICAL_100_SHARE_SIZING: '100-share sizing is assumed',
+  UNDERLYING_QUOTE_UNVERIFIED_OR_STALE: 'Underlying quote is missing or too old',
+  MARKET_SESSION_UNVERIFIED: 'Market hours could not be verified',
+  OUTSIDE_REGULAR_SESSION: 'Outside regular market hours',
+  EXPIRATION_PASSED: 'Expiration has passed',
+  MISMATCHED_CONTRACT: 'Contract details do not match the request',
+  NONSTANDARD_CONTRACT_ROOT: 'Contract root needs deliverable review',
+  OPTION_QUOTE_UNVERIFIED_OR_STALE: 'Option quote is missing or too old',
+  NO_VALID_TWO_SIDED_QUOTE: 'A valid bid and ask are unavailable',
+  BID_SIZE_TOO_SMALL_OR_UNAVAILABLE: 'Bid size is unavailable or below the minimum',
+  SPREAD_TOO_WIDE: 'Bid-ask spread exceeds the preview limit',
+  FEE_CONSUMES_CREDIT: 'Estimated fee exceeds the premium',
+  COLLATERAL_EXCEEDS_CAP: 'Put collateral exceeds the account-value limit',
+  INSUFFICIENT_CASH_AFTER_RESERVE: 'Not enough cash after the reserve and estimated fee',
+  INSUFFICIENT_SHARES_TO_COVER: 'Fewer than 100 unencumbered shares',
+  INSUFFICIENT_CASH_FOR_FEE: 'Not enough cash for the estimated fee',
+};
+
+function describeReason(reason) {
+  return reasonDescriptions[reason] || reason;
+}
+
+function describeExcluded(row) {
+  const reasons = Array.isArray(row.rejections) ? row.rejections : [];
+  const limitations = Array.isArray(row.limitations) ? row.limitations : [];
+  return (row.contract_symbol || money(row.strike)) + ' \u00b7 ' + [...reasons, ...limitations].map(describeReason).join(', ');
+}
+
+function renderPrototype(data, parent = output, updateStatus = true) {
+  const error = data.status === 'error';
+  const message = data.message || (error ? 'Market data is unavailable.' : 'Contract exploration complete.');
+  if (updateStatus) showStatus(message);
+  else item('p', message, parent);
+  if (data.source) item('p', 'Source \u00b7 ' + data.source, parent);
+  if (data.asof) item('p', 'Checked at \u00b7 ' + data.asof, parent);
+  if (Number.isFinite(data.spot)) item('p', 'Underlying reference price \u00b7 ' + money(data.spot), parent);
+  if (data.stock_quote_asof) {
+    const age = Number.isFinite(data.stock_quote_age_seconds)
+      ? ' (' + data.stock_quote_age_seconds.toFixed(1) + ' seconds old when checked)' : '';
+    item('p', 'Underlying quote time \u00b7 ' + data.stock_quote_asof + age, parent);
+  }
+  addNotes('Coverage notes', data.warnings, parent, true);
+  if (data.limits) {
+    const limits = data.limits;
+    addNotes('Preview filters', [
+      'Maximum put collateral per contract: ' + percent(limits.max_collateral_pct) + ' of account value.',
+      'Cash reserve: ' + percent(limits.cash_reserve_pct) + ' of account value.',
+      'Fee assumption per contract: ' + money(limits.fee_per_contract) + '.',
+      'Maximum bid-ask spread: ' + money(limits.max_spread_abs) + ' and ' + percent(limits.max_spread_pct) + ' of the midpoint.',
+      'Maximum quote age: ' + limits.max_quote_age_seconds + ' seconds.',
+    ], parent, true);
+  }
+  if (error) {
+    if (Array.isArray(data.rejected)) addNotes('Excluded contracts', data.rejected.map(describeExcluded), parent, true);
+    return;
+  }
+  if (!Array.isArray(data.contracts) || !Array.isArray(data.rejected)) {
+    throw new Error('The server returned an invalid contract response.');
+  }
+  const assumedFee = data.limits && Number.isFinite(data.limits.fee_per_contract)
+    ? money(data.limits.fee_per_contract) : 'unavailable';
+  item('p', 'Premiums and collateral assume one standard 100-share contract. The estimated fee is '
+    + assumedFee + ' per contract. Actual fees and quotes can differ. Contract deliverables, earnings and dividend dates remain unverified.', parent).className = 'table-note';
+  if (data.contracts.length) {
+    const wrapper = item('div', '', parent);
+    wrapper.className = 'table-scroll';
+    const table = item('table', '', wrapper);
+    const head = item('thead', '', table);
+    const header = item('tr', '', head);
+    const covered = data.kind === 'C';
+    const labels = ['Contract', 'Strike', 'Bid / ask', 'Bid size', 'Premium at bid',
+      'After estimated fee', covered ? 'Shares required' : 'Cash collateral', 'Quote time', 'Status'];
+    for (const label of labels) {
+      const cell = item('th', label, header);
+      cell.scope = 'col';
+    }
+    const body = item('tbody', '', table);
+    for (const contract of data.contracts) {
+      const row = item('tr', '', body);
+      const reasons = Array.isArray(contract.rejections) ? contract.rejections : [];
+      const limitations = Array.isArray(contract.limitations) ? contract.limitations : [];
+      const status = [...reasons, ...limitations].map(describeReason).join(', ') || 'Unverified';
+      const quoteAge = Number.isFinite(contract.quote_age_seconds)
+        ? ' (' + contract.quote_age_seconds.toFixed(1) + 's old)' : '';
+      const fields = [contract.contract_symbol, money(contract.strike),
+        money(contract.bid) + ' / ' + money(contract.ask),
+        Number.isInteger(contract.bid_size) ? String(contract.bid_size) : '\u2014',
+        money(contract.premium_at_bid), money(contract.premium_after_fee),
+        covered ? '100' : money(contract.collateral), (contract.quote_asof || 'Unavailable') + quoteAge, status];
+      for (const value of fields) item('td', String(value ?? '\u2014'), row);
+    }
+  } else {
+    item('p', 'No contracts were available for this view.', parent);
+  }
+  addNotes('Excluded contracts', data.rejected.map(describeExcluded), parent);
+}
+
+function renderPrototypeBatch(data) {
+  showStatus('Each ticker uses the same account inputs. Review the coverage notes for each result.');
+  for (const result of data.results) {
+    const section = item('section', '', output);
+    section.className = 'card';
+    item('h3', result.symbol, section);
+    renderPrototype(result, section, false);
+  }
+}
+
 function setScanBusy(busy) {
   for (const id of ['load', 'scan', 'sandbox', 'indicative']) byId(id).disabled = busy;
 }
@@ -308,9 +428,9 @@ form.addEventListener('submit', async event => {
   setScanBusy(true);
   output.replaceChildren();
   byId('intro').hidden = true;
-  showStatus('Checking market coverage\u2026');
+  showStatus('Loading contracts\u2026');
   try {
-    const data = await request(symbols.length > 1 ? '/api/scans' : '/api/scan', {
+    const data = await request(symbols.length > 1 ? '/api/prototypes' : '/api/prototype', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify(settings),
@@ -318,14 +438,11 @@ form.addEventListener('submit', async event => {
     if (currentSymbols().join(',') !== symbols.join(',')) {
       showStatus('Load dates for the new symbol.');
     } else if (symbols.length === 1 || (data.status === 'error' && !Array.isArray(data.results))) {
-      renderScan(data);
+      renderPrototype(data);
     } else if (!Array.isArray(data.results)) {
       throw new Error('The server returned an invalid scan result.');
     } else {
-      const message = data.status === 'error'
-        ? 'Verified live coverage is unavailable for every requested ticker.'
-        : 'Each result is an alternative using the same account funds.';
-      renderBatch(data, message);
+      renderPrototypeBatch(data);
     }
   } catch (error) {
     showStatus(error.message);

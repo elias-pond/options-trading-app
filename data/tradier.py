@@ -69,6 +69,11 @@ def _quote_time(row):
     return min(bid_time, ask_time) if bid_time and ask_time else None
 
 
+def _quote_latest_time(row):
+    bid_time, ask_time = _timestamp(row.get("bid_date")), _timestamp(row.get("ask_date"))
+    return max(bid_time, ask_time) if bid_time and ask_time else None
+
+
 def _rows(container, key):
     if not isinstance(container, dict):
         return []
@@ -172,11 +177,13 @@ class TradierMarketData:
                 implied_vol=_number(greeks.get("mid_iv")), in_the_money=None,
                 contract_symbol=contract, source=SOURCE, bid_size=_integer(row.get("bidsize")),
                 quote_asof=_quote_time(row), standard_deliverable=None,
+                quote_latest_asof=_quote_latest_time(row),
             )
             (calls if kind == "C" else puts).append(quote)
         return ChainSnapshot(symbol=symbol, expiry=expiry, asof=stock_asof, spot=(_number(stock["bid"]) + _number(stock["ask"])) / 2,
                              calls=tuple(calls), puts=tuple(puts), source=SOURCE,
                              delay_minutes=None, live_verified=False,
+                             latest_asof=_quote_latest_time(stock),
                              warnings=("Tradier quote entitlement and contract deliverables require verification.",))
 
     def daily_bars(self, symbol):

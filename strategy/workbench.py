@@ -130,7 +130,7 @@ def _batch_input(payload: object) -> tuple[list[str], dict]:
 
 
 def create_server(port: int = 8766, *, provider_factory=TradierMarketData, clock=_now,
-                  run_scan=None, check_connection=connection_status):
+                  run_scan=None, check_connection=connection_status, run_prototype=None):
     """Create a loopback-only server with injectable data and valuation time."""
     html = _HTML.read_bytes()
 
@@ -218,7 +218,7 @@ def create_server(port: int = 8766, *, provider_factory=TradierMarketData, clock
         def do_POST(self) -> None:
             if not self._local_request():
                 return
-            if self.path not in ("/api/scan", "/api/scans", "/api/sandbox"):
+            if self.path not in ("/api/scan", "/api/scans", "/api/sandbox", "/api/prototype", "/api/prototypes"):
                 self._error(HTTPStatus.NOT_FOUND, "NOT_FOUND", "This workbench route does not exist.")
                 return
             if self.headers.get_content_type() != "application/json":
@@ -238,6 +238,26 @@ def create_server(port: int = 8766, *, provider_factory=TradierMarketData, clock
 
                     symbols, settings = _batch_input(payload)
                     self._json(HTTPStatus.OK, preview(symbols, **settings))
+                    return
+                if self.path == "/api/prototypes":
+                    symbols, settings = _batch_input(payload)
+                    results = []
+                    for symbol in symbols:
+                        try:
+                            result = self._run_prototype({"symbol": symbol, **settings})
+                        except MarketDataError as exc:
+                            result = {"status": "error", "source": _SOURCE,
+                                      "message": getattr(exc, "public_message", None) or "Market data is unavailable.",
+                                      "error_code": getattr(exc, "code", "LIVE_DATA_UNAVAILABLE")}
+                        results.append({**result, "symbol": symbol})
+                    failed = sum(result["status"] == "error" for result in results)
+                    status = "error" if failed == len(results) else "partial" if failed else "research"
+                    self._json(HTTPStatus.OK, {"status": status, "results": results})
+                    return
+                if self.path == "/api/prototype":
+                    result = self._run_prototype(_scan_input(payload))
+                    status = HTTPStatus.SERVICE_UNAVAILABLE if result["status"] == "error" else HTTPStatus.OK
+                    self._json(status, result)
                     return
                 if self.path == "/api/scans":
                     symbols, settings = _batch_input(payload)
@@ -264,6 +284,14 @@ def create_server(port: int = 8766, *, provider_factory=TradierMarketData, clock
             if run_scan is not None:
                 return run_scan(provider, settings, asof)
             return _scan(provider, settings, asof, clock=clock, diagnostics=diagnostics)
+
+        def _run_prototype(self, settings: dict) -> dict:
+            provider = provider_factory()
+            asof = clock()
+            if run_prototype is not None:
+                return run_prototype(provider, settings, asof)
+            from strategy.prototype import scan
+            return scan(provider, asof=asof, clock=clock, **settings)
 
         def _batch_scan(self, symbols: list[str], settings: dict) -> dict:
             results = []

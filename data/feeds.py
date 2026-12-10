@@ -170,6 +170,7 @@ class OptionQuote:
     bid_size: int | None = None  # contracts at the bid
     quote_asof: datetime | None = None  # older of the bid and ask event times, UTC
     standard_deliverable: bool | None = None  # independently verified 100 shares
+    quote_latest_asof: datetime | None = None  # newer of the bid and ask event times, UTC
 
 
 @dataclass(frozen=True)
@@ -184,6 +185,7 @@ class ChainSnapshot:
     delay_minutes: int | None  # 15 for delayed feeds, None if unknown
     warnings: tuple[str, ...]  # human-readable caveats, never empty if degraded
     live_verified: bool = False  # entitled consolidated live stock and option quotes
+    latest_asof: datetime | None = None  # newer underlying bid/ask event time
 
 
 @dataclass(frozen=True)

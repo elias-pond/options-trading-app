@@ -1,6 +1,23 @@
 # Wheel Lab v2 development handoff
 
-## Tradier integration in progress
+## Tradier contract explorer
+
+The local workbench now offers a provisional contract explorer for
+cash-secured puts and covered calls. It uses Tradier's listed expirations,
+underlying quotes and option chain, with explicit account, spread, size,
+session and quote-age checks. Premium and put collateral calculations assume
+100 shares and a $0.10 fee per contract. The assumptions, missing checks and
+rejection reasons are displayed with the results. These are contract previews,
+not model-ranked recommendations. The strict model-ranking endpoint and its
+verification checks remain available separately.
+
+The owner tested their Tradier token for AAPL expirations, a stock quote and
+162 option contracts with both bid and ask timestamp fields. End-to-end
+prototype operation with their account and timestamp freshness remain untested.
+The owner's FactSet Financial Highlights endpoint returned HTTP 200. Key Stats,
+corporate actions, historical prices and event-calendar categories returned
+HTTP 403. Financial Highlights has not been connected because its returned
+table content, units and permissions for this use are not yet verified.
 
 The workbench defaults to the Tradier production API. Set `TRADIER_API_TOKEN`
 in the shell that starts the server. The key must remain local and must never

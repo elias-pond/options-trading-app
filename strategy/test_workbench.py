@@ -145,6 +145,37 @@ class WorkbenchTests(unittest.TestCase):
         self.assertEqual([row["symbol"] for row in body["results"]], payload["symbols"])
         self.assertTrue(all("fictional" in row["source"] for row in body["results"]))
 
+    def test_prototype_routes_preserve_input_and_partial_failures(self):
+        def run_prototype(provider, settings, asof):
+            if settings["symbol"] == "MSFT":
+                raise FutuUnavailable("Data unavailable.", code="DATA_UNAVAILABLE")
+            return {"status": "research", "mode": "research", "contracts": [],
+                    "symbol": settings["symbol"], "expiry": settings["expiry"].isoformat()}
+
+        payload = {"symbol": "AAPL", "expiry": FRIDAY.isoformat(), "kind": "P",
+                   "nav": 6500, "cash": 6500, "shares": 0}
+        with fixture_server(provider_factory=FixtureProvider, run_prototype=run_prototype, clock=lambda: NOW) as conn:
+            status, body = read_json(conn, "POST", "/api/prototype", payload=payload)
+            self.assertEqual((status, body["status"], body["expiry"]), (200, "research", FRIDAY.isoformat()))
+            batch = {key: value for key, value in payload.items() if key != "symbol"}
+            batch["symbols"] = ["AAPL", "MSFT"]
+            status, body = read_json(conn, "POST", "/api/prototypes", payload=batch)
+            self.assertEqual((status, body["status"]), (200, "partial"))
+            self.assertEqual(body["results"][1]["error_code"], "DATA_UNAVAILABLE")
+
+    def test_prototype_runs_contract_calculations_through_http(self):
+        from strategy.test_prototype import Calendar, Provider, NOW as PROTOTYPE_NOW, EXPIRY
+
+        payload = {"symbol": "TEST", "expiry": EXPIRY.isoformat(), "kind": "P",
+                   "nav": 6500, "cash": 6500, "shares": 0}
+        with patch("strategy.prototype._xnys_calendar", return_value=Calendar()):
+            with fixture_server(provider_factory=Provider, clock=lambda: PROTOTYPE_NOW) as conn:
+                status, body = read_json(conn, "POST", "/api/prototype", payload=payload)
+        self.assertEqual((status, body["status"]), (200, "research"))
+        self.assertEqual(body["contracts"][0]["premium_at_bid"], 30)
+        self.assertEqual(body["contracts"][0]["collateral"], 1000)
+        self.assertIn("DELIVERABLE_UNVERIFIED", body["contracts"][0]["limitations"])
+
     def test_unavailable_provider_is_an_explicit_error(self):
         class OfflineProvider(FixtureProvider):
             source = "fixture"
