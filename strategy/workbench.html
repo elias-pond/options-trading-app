@@ -1,0 +1,462 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Optionism.ai</title><style>
+:root{color-scheme:dark;font-family:Inter,system-ui,sans-serif;background:#0c0c0c;color:#eee}*{box-sizing:border-box}body{margin:0}header{border-bottom:1px solid #292929;padding:20px 5vw;display:flex;justify-content:space-between;align-items:center}header strong{font-size:19px;letter-spacing:-.05em}header span,.muted{color:#aaa;font-size:13px}main{max-width:1260px;margin:auto;padding:55px 5vw}h1{font-size:clamp(34px,5vw,57px);letter-spacing:-.06em;margin:10px 0}h2{font-size:18px;margin:0 0 20px}p{color:#aaa;line-height:1.6}.eyebrow{font-size:11px;letter-spacing:.17em;color:#aaa;text-transform:uppercase}.layout{display:grid;grid-template-columns:350px 1fr;gap:22px;margin-top:40px}.panel{background:#151515;border:1px solid #2a2a2a;border-radius:12px;padding:24px}.row{display:grid;grid-template-columns:1fr 1fr;gap:12px}label{display:block;font-size:12px;color:#bdbdbd;margin:16px 0 7px}input,select,button{font:inherit}input,select{width:100%;padding:12px;background:#0e0e0e;border:1px solid #393939;color:#fff;border-radius:6px}button{cursor:pointer;border-radius:6px;padding:12px 15px;border:1px solid #555;background:#242424;color:#fff}button.primary{background:#eee;color:#111;border-color:#eee;font-weight:650;width:100%;margin-top:24px}button:disabled{opacity:.45;cursor:wait}button:hover:not(:disabled){filter:brightness(1.2)}.ticker{display:flex;gap:8px}.ticker input{min-width:0}.result{min-height:400px}.status{padding:14px;border:1px solid #505050;background:#222;border-radius:6px;margin:14px 0;color:#eee;line-height:1.5}.hidden{display:none}.card{padding:18px 0;border-top:1px solid #333}.card h3{font-size:17px;margin:0 0 14px}.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}.metrics span{display:block;color:#aaa;font-size:12px;margin-bottom:6px}.metrics strong{font-size:15px}ul{padding-left:18px;color:#bbb;line-height:1.6;overflow-wrap:anywhere}@media(max-width:800px){.layout{grid-template-columns:1fr}.metrics{grid-template-columns:repeat(2,1fr)}main{padding-top:35px}}:focus-visible{outline:2px solid white;outline-offset:2px}
+.connection { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.connection .muted { overflow-wrap: anywhere; }
+.sandbox-controls { margin-top: 20px; padding-top: 4px; border-top: 1px solid #333; }
+.sandbox-controls button { margin-top: 10px; }
+.panel { min-width: 0; }
+#rank { width: 100%; margin-top: 10px; }
+.table-scroll { max-width: 100%; overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; text-align: left; }
+th, td { padding: 12px 10px; border-bottom: 1px solid #333; white-space: nowrap; }
+th { color: #bbb; font-weight: 500; }
+td:first-child { white-space: normal; overflow-wrap: anywhere; }
+.table-note { font-size: 13px; }
+</style></head><body><header><strong>OPTIONISM.AI</strong><span>Options research · Local workspace</span></header><main>
+<h1>Options scanner</h1><p>Explore cash-secured puts and covered calls for a listed expiration.</p>
+<div class="connection">
+  <button type="button" id="check-connection">Check Tradier connection</button>
+  <span id="connection-status" class="muted" role="status">Tradier status unchecked.</span>
+</div>
+<div class="layout"><section class="panel"><h2>Scan settings</h2><form id="form">
+<label for="symbol">Underlying symbols</label><div class="ticker"><input id="symbol" maxlength="100" placeholder="e.g. AAPL, MSFT" autocomplete="off" aria-describedby="symbol-help" required><button type="button" id="load">Load dates</button></div>
+<p id="symbol-help" class="muted">Enter up to 10 comma-separated tickers for puts. Covered calls use one ticker. Dates come from the first ticker and are verified separately for each scan.</p>
+<label for="kind">Strategy</label><select id="kind"><option value="P">Cash-secured put</option><option value="C">Covered call</option></select>
+<label for="expiry">Expiration</label><select id="expiry" required><option value="">Load available dates</option></select>
+<div class="row"><div><label for="nav">Account value ($)</label><input id="nav" type="number" min="0.01" step="any" placeholder="Account value" required></div><div><label for="cash">Settled cash ($)</label><input id="cash" type="number" min="0" step="any" placeholder="Available cash" required></div></div>
+<label for="shares">Unencumbered shares of this symbol</label><input id="shares" type="number" min="0" step="1" value="0">
+<button class="primary" id="scan" type="submit">Explore contracts</button>
+<button type="submit" id="rank">Run model ranking</button></form>
+<p class="muted">Model ranking requires verified live quotes and the model's required data. Contracts that do not pass its checks are excluded.</p>
+<div class="sandbox-controls">
+  <label for="sandbox-expiry">Example expiration date</label><input id="sandbox-expiry" type="date">
+  <button type="button" id="sandbox">Try offline example</button>
+  <p class="muted">Uses fictional quotes and sample account values for blank fields.</p>
+  <button type="button" id="indicative">View Alpaca indicative chain</button>
+  <p class="muted">Uses the first ticker and example expiration. Alpaca Basic credentials must be set in the server environment. Quotes are indicative research data.</p>
+</div></section>
+<section class="panel result" aria-live="polite"><h2 id="heading">Scan results</h2><p id="intro">Choose a symbol and expiration to get started.</p><div id="status" class="status hidden" role="status"></div><div id="output"></div></section></div></main>
+<script>
+const byId = id => document.getElementById(id);
+const form = byId('form');
+const statusBox = byId('status');
+const output = byId('output');
+const expiryInput = byId('expiry');
+const currency = new Intl.NumberFormat('en-US', {style: 'currency', currency: 'USD'});
+let loadedSymbol = '';
+const sandboxDate = new Date();
+sandboxDate.setUTCDate(sandboxDate.getUTCDate() + ((5 - sandboxDate.getUTCDay() + 7) % 7 || 7));
+byId('sandbox-expiry').value = sandboxDate.toISOString().slice(0, 10);
+
+byId('indicative').addEventListener('click', async () => {
+  let symbols;
+  try { symbols = validatedSymbols(); }
+  catch (error) { showStatus(error.message); return; }
+  const expiry = byId('sandbox-expiry').value;
+  if (!expiry) { showStatus('Choose an expiration date.'); return; }
+  setScanBusy(true);
+  output.replaceChildren();
+  byId('intro').hidden = true;
+  showStatus('Loading Alpaca indicative data.');
+  try {
+    const data = await request('/api/indicative?symbol=' + encodeURIComponent(symbols[0]) + '&expiry=' + encodeURIComponent(expiry));
+    if (data.status === 'error') { showStatus(data.message); return; }
+    if (!Array.isArray(data.contracts)) throw new Error('The chain response was invalid.');
+    showStatus(data.message);
+    item('p', data.source + ' · ' + data.symbol + ' · ' + data.expiry, output);
+    const list = item('ul', '', output);
+    for (const row of data.contracts) {
+      item('li', row.contract + ' · bid ' + money(row.bid) + ' · ask ' + money(row.ask)
+        + ' · quote time ' + (row.quote_asof || 'unavailable'), list);
+    }
+  } catch (error) { showStatus(error.message); }
+  finally { setScanBusy(false); }
+});
+
+byId('sandbox').addEventListener('click', async () => {
+  const kind = byId('kind').value;
+  let symbols;
+  try { symbols = validatedSymbols(kind === 'C' ? ['AAPL'] : ['AAPL', 'MSFT']); }
+  catch (error) { showStatus(error.message); return; }
+  const nav = byId('nav').value === '' ? 6000 : byId('nav').valueAsNumber;
+  const cash = byId('cash').value === '' ? 6000 : byId('cash').valueAsNumber;
+  const shares = byId('shares').valueAsNumber;
+  const expiry = byId('sandbox-expiry').value;
+  if (!expiry || !Number.isFinite(nav) || nav <= 0 || !Number.isFinite(cash) || cash < 0 || !Number.isInteger(shares) || shares < 0) {
+    showStatus('Enter an example expiration and valid account inputs.');
+    return;
+  }
+  setScanBusy(true);
+  output.replaceChildren();
+  byId('intro').hidden = true;
+  showStatus('Loading fictional offline examples.');
+  try {
+    const data = await request('/api/sandbox', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({symbols, expiry, kind, nav, cash, shares}),
+    });
+    if (data.status === 'error') { renderScan(data); return; }
+    if (data.mode !== 'synthetic' || !Array.isArray(data.results)) throw new Error('The example response is unavailable.');
+    renderBatch(data, 'Fictional offline examples.');
+  } catch (error) {
+    showStatus(error.message);
+  } finally {
+    setScanBusy(false);
+  }
+});
+
+byId('check-connection').addEventListener('click', async event => {
+  const button = event.currentTarget;
+  const connection = byId('connection-status');
+  button.disabled = true;
+  connection.textContent = 'Checking Tradier…';
+  try {
+    const data = await request('/api/connection');
+    connection.textContent = data.message;
+  } catch (error) {
+    connection.textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
+
+function showStatus(text) {
+  statusBox.textContent = text;
+  statusBox.classList.remove('hidden');
+}
+
+function item(tag, text, parent) {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  parent.append(node);
+  return node;
+}
+
+function money(value) {
+  return Number.isFinite(value) ? currency.format(value) : '\u2014';
+}
+
+function percent(value) {
+  return Number.isFinite(value) ? (value * 100).toFixed(1) + '%' : '\u2014';
+}
+
+async function request(url, options) {
+  const response = await fetch(url, options);
+  let data;
+  try {
+    data = await response.json();
+  } catch {
+    throw new Error('The workbench returned an unreadable response.');
+  }
+  if (!data || typeof data.status !== 'string' || (!response.ok && data.status !== 'error')) {
+    throw new Error('The workbench returned an invalid response.');
+  }
+  return data;
+}
+
+function addNotes(title, rows, parent = output, expanded = false) {
+  if (!Array.isArray(rows) || rows.length === 0) return;
+  const section = item('details', '', parent);
+  section.open = title === 'Coverage notes' || expanded;
+  item('summary', title + ' (' + rows.length + ')', section);
+  const list = item('ul', '', section);
+  for (const row of rows) item('li', row, list);
+}
+
+function renderCandidate(candidate, parent = output) {
+  const card = item('article', '', parent);
+  card.className = 'card';
+  item('h3', candidate.contract_symbol || (candidate.symbol + ' \u00b7 ' + money(candidate.strike)), card);
+  const grid = item('div', '', card);
+  grid.className = 'metrics';
+  const risk = candidate.risk || {};
+  const covered = candidate.kind === 'C';
+  const metrics = [
+    ['Net premium at bid', money(candidate.credit_net)],
+    [covered ? 'Value of covered shares' : 'Cash collateral', money(candidate.collateral)],
+    [covered ? 'Expected option P&L' : 'Expected P&L', money(risk.expected_pnl)],
+    ['Modeled P(ITM at expiry)', percent(risk.prob_assign)],
+    [covered ? 'Option CVaR (95%)' : 'CVaR (95%)', money(risk.cvar_95)],
+    [covered ? 'Stock + call loss at $0 stock price' : 'Put loss at $0 stock price',
+      money(covered ? candidate.stock_plus_call_max_loss : candidate.collateral - candidate.credit_net)]
+  ];
+  for (const [label, value] of metrics) {
+    const cell = item('div', '', grid);
+    item('span', label, cell);
+    item('strong', value, cell);
+  }
+}
+
+function renderScan(data, parent = output, updateStatus = true) {
+  const error = data.status === 'error';
+  const message = data.message || (error ? 'Verified live market data is unavailable.' : 'Scan complete.');
+  if (updateStatus) showStatus(message);
+  else item('p', message, parent);
+  if (data.source) item('p', 'Source \u00b7 ' + data.source, parent);
+  if (data.asof) item('p', 'Valuation time \u00b7 ' + data.asof + ' (UTC)', parent);
+  addNotes('Coverage notes', data.warnings, parent);
+  if (!error && Array.isArray(data.candidates)) {
+    for (const candidate of data.candidates) renderCandidate(candidate, parent);
+  }
+  if (Array.isArray(data.rejected)) {
+    addNotes('Rejected contracts', data.rejected.map(row => {
+      const contract = row.contract_symbol || money(row.strike);
+      const reasons = (row.rejections || []).map(reason => reason === 'DELIVERABLE_UNVERIFIED'
+        ? 'DELIVERABLE_UNVERIFIED (100-share deliverable could not be verified)' : reason);
+      return contract + ' \u00b7 ' + reasons.join(', ');
+    }), parent, error);
+  }
+}
+
+function renderBatch(data, message) {
+  showStatus(message);
+  for (const result of data.results) {
+    const section = item('section', '', output);
+    section.className = 'card';
+    item('h3', result.symbol, section);
+    renderScan(result, section, false);
+  }
+}
+
+const reasonDescriptions = {
+  DELIVERABLE_UNVERIFIED: 'Contract deliverable unverified',
+  LIVE_ENTITLEMENT_UNVERIFIED: 'Live data entitlement unverified',
+  EARNINGS_UNVERIFIED: 'Earnings date unverified',
+  DIVIDEND_UNVERIFIED: 'Dividend date unverified',
+  MODEL_FILTERS_NOT_APPLIED: 'Model filters not applied',
+  HYPOTHETICAL_100_SHARE_SIZING: '100-share sizing is assumed',
+  UNDERLYING_QUOTE_UNVERIFIED_OR_STALE: 'Underlying quote is missing or too old',
+  MARKET_SESSION_UNVERIFIED: 'Market hours could not be verified',
+  OUTSIDE_REGULAR_SESSION: 'Outside regular market hours',
+  EXPIRATION_PASSED: 'Expiration has passed',
+  MISMATCHED_CONTRACT: 'Contract details do not match the request',
+  NONSTANDARD_CONTRACT_ROOT: 'Contract root needs deliverable review',
+  OPTION_QUOTE_UNVERIFIED_OR_STALE: 'Option quote is missing or too old',
+  NO_VALID_TWO_SIDED_QUOTE: 'A valid bid and ask are unavailable',
+  BID_SIZE_TOO_SMALL_OR_UNAVAILABLE: 'Bid size is unavailable or below the minimum',
+  SPREAD_TOO_WIDE: 'Bid-ask spread exceeds the preview limit',
+  FEE_CONSUMES_CREDIT: 'Estimated fee exceeds the premium',
+  COLLATERAL_EXCEEDS_CAP: 'Put collateral exceeds the account-value limit',
+  INSUFFICIENT_CASH_AFTER_RESERVE: 'Not enough cash after the reserve and estimated fee',
+  INSUFFICIENT_SHARES_TO_COVER: 'Fewer than 100 unencumbered shares',
+  INSUFFICIENT_CASH_FOR_FEE: 'Not enough cash for the estimated fee',
+};
+
+function describeReason(reason) {
+  return reasonDescriptions[reason] || reason;
+}
+
+function describeExcluded(row) {
+  const reasons = Array.isArray(row.rejections) ? row.rejections : [];
+  const limitations = Array.isArray(row.limitations) ? row.limitations : [];
+  return (row.contract_symbol || money(row.strike)) + ' \u00b7 ' + [...reasons, ...limitations].map(describeReason).join(', ');
+}
+
+function renderPrototype(data, parent = output, updateStatus = true) {
+  const error = data.status === 'error';
+  const message = data.message || (error ? 'Market data is unavailable.' : 'Contract exploration complete.');
+  if (updateStatus) showStatus(message);
+  else item('p', message, parent);
+  if (data.source) item('p', 'Source \u00b7 ' + data.source, parent);
+  if (data.asof) item('p', 'Checked at \u00b7 ' + data.asof, parent);
+  if (Number.isFinite(data.spot)) item('p', 'Underlying reference price \u00b7 ' + money(data.spot), parent);
+  if (data.stock_quote_asof) {
+    const age = Number.isFinite(data.stock_quote_age_seconds)
+      ? ' (' + data.stock_quote_age_seconds.toFixed(1) + ' seconds old when checked)' : '';
+    item('p', 'Underlying quote time \u00b7 ' + data.stock_quote_asof + age, parent);
+  }
+  addNotes('Coverage notes', data.warnings, parent, true);
+  if (data.limits) {
+    const limits = data.limits;
+    addNotes('Preview filters', [
+      'Maximum put collateral per contract: ' + percent(limits.max_collateral_pct) + ' of account value.',
+      'Cash reserve: ' + percent(limits.cash_reserve_pct) + ' of account value.',
+      'Fee assumption per contract: ' + money(limits.fee_per_contract) + '.',
+      'Maximum bid-ask spread: ' + money(limits.max_spread_abs) + ' and ' + percent(limits.max_spread_pct) + ' of the midpoint.',
+      'Maximum quote age: ' + limits.max_quote_age_seconds + ' seconds.',
+    ], parent, true);
+  }
+  if (error) {
+    if (Array.isArray(data.rejected)) addNotes('Excluded contracts', data.rejected.map(describeExcluded), parent, true);
+    return;
+  }
+  if (!Array.isArray(data.contracts) || !Array.isArray(data.rejected)) {
+    throw new Error('The server returned an invalid contract response.');
+  }
+  const assumedFee = data.limits && Number.isFinite(data.limits.fee_per_contract)
+    ? money(data.limits.fee_per_contract) : 'unavailable';
+  item('p', 'Premiums and collateral assume one standard 100-share contract. The estimated fee is '
+    + assumedFee + ' per contract. Actual fees and quotes can differ. Contract deliverables, earnings and dividend dates remain unverified.', parent).className = 'table-note';
+  if (data.contracts.length) {
+    const wrapper = item('div', '', parent);
+    wrapper.className = 'table-scroll';
+    const table = item('table', '', wrapper);
+    const head = item('thead', '', table);
+    const header = item('tr', '', head);
+    const covered = data.kind === 'C';
+    const labels = ['Contract', 'Strike', 'Bid / ask', 'Bid size', 'Premium at bid',
+      'After estimated fee', covered ? 'Shares required' : 'Cash collateral', 'Quote time', 'Status'];
+    for (const label of labels) {
+      const cell = item('th', label, header);
+      cell.scope = 'col';
+    }
+    const body = item('tbody', '', table);
+    for (const contract of data.contracts) {
+      const row = item('tr', '', body);
+      const reasons = Array.isArray(contract.rejections) ? contract.rejections : [];
+      const limitations = Array.isArray(contract.limitations) ? contract.limitations : [];
+      const status = [...reasons, ...limitations].map(describeReason).join(', ') || 'Unverified';
+      const quoteAge = Number.isFinite(contract.quote_age_seconds)
+        ? ' (' + contract.quote_age_seconds.toFixed(1) + 's old)' : '';
+      const fields = [contract.contract_symbol, money(contract.strike),
+        money(contract.bid) + ' / ' + money(contract.ask),
+        Number.isInteger(contract.bid_size) ? String(contract.bid_size) : '\u2014',
+        money(contract.premium_at_bid), money(contract.premium_after_fee),
+        covered ? '100' : money(contract.collateral), (contract.quote_asof || 'Unavailable') + quoteAge, status];
+      for (const value of fields) item('td', String(value ?? '\u2014'), row);
+    }
+  } else {
+    item('p', 'No contracts were available for this view.', parent);
+  }
+  addNotes('Excluded contracts', data.rejected.map(describeExcluded), parent);
+}
+
+function renderPrototypeBatch(data) {
+  showStatus('Each ticker uses the same account inputs. Review the coverage notes for each result.');
+  for (const result of data.results) {
+    const section = item('section', '', output);
+    section.className = 'card';
+    item('h3', result.symbol, section);
+    renderPrototype(result, section, false);
+  }
+}
+
+function setScanBusy(busy) {
+  for (const id of ['load', 'scan', 'rank', 'sandbox', 'indicative']) byId(id).disabled = busy;
+}
+
+function currentSymbols() {
+  return byId('symbol').value.trim().toUpperCase().split(',').map(value => value.trim());
+}
+
+function validatedSymbols(fallback = []) {
+  const entered = byId('symbol').value.trim();
+  const symbols = entered || fallback.length === 0 ? currentSymbols() : fallback;
+  if (symbols.length > 10 || symbols.some(symbol => !/^[A-Z]{1,6}$/.test(symbol))) {
+    throw new Error('Enter 1 to 10 valid U.S. ticker symbols separated by commas.');
+  }
+  if (new Set(symbols).size !== symbols.length) {
+    throw new Error('Enter each ticker only once.');
+  }
+  if (byId('kind').value === 'C' && symbols.length > 1) {
+    throw new Error('Covered-call scans require one ticker and its unencumbered shares.');
+  }
+  return symbols;
+}
+
+byId('symbol').addEventListener('input', () => {
+  loadedSymbol = '';
+  expiryInput.replaceChildren(new Option('Load available dates', ''));
+});
+
+byId('load').addEventListener('click', async () => {
+  let symbols;
+  try { symbols = validatedSymbols(); }
+  catch (error) { showStatus(error.message); return; }
+  const symbol = symbols[0];
+  setScanBusy(true);
+  loadedSymbol = '';
+  expiryInput.replaceChildren(new Option('Loading available dates', ''));
+  output.replaceChildren();
+  byId('intro').hidden = true;
+  showStatus('Loading listed expirations\u2026');
+  try {
+    const data = await request('/api/expirations?symbol=' + encodeURIComponent(symbol));
+    if (currentSymbols()[0] !== symbol) {
+      showStatus('Load dates for the new symbol.');
+      return;
+    }
+    if (data.status === 'error') {
+      renderScan(data);
+      expiryInput.replaceChildren(new Option('Dates unavailable', ''));
+      return;
+    }
+    if (!Array.isArray(data.expirations) || !data.expirations.length) {
+      throw new Error('No listed expirations are available.');
+    }
+    expiryInput.replaceChildren(new Option('Choose a listed date', ''));
+    for (const date of data.expirations) expiryInput.add(new Option(date, date));
+    const loadedDate = data.expirations.includes(data.default_expiry) ? data.default_expiry : '';
+    expiryInput.value = loadedDate;
+    loadedSymbol = symbol;
+    showStatus((loadedDate ? 'Weekly expiration selected. ' : 'Choose a listed date. ') + 'Dates for ' + symbol + '. Source \u00b7 ' + data.source);
+  } catch (error) {
+    expiryInput.replaceChildren(new Option('Dates unavailable', ''));
+    showStatus(error.message);
+  } finally {
+    setScanBusy(false);
+  }
+});
+
+form.addEventListener('submit', async event => {
+  event.preventDefault();
+  const ranking = event.submitter && event.submitter.id === 'rank';
+  let symbols;
+  try { symbols = validatedSymbols(); }
+  catch (error) { showStatus(error.message); return; }
+  const symbol = symbols[0];
+  if (symbol !== loadedSymbol) {
+    showStatus('Load expiration dates for this symbol first.');
+    return;
+  }
+  const settings = {
+    symbol,
+    expiry: expiryInput.value,
+    kind: byId('kind').value,
+    nav: byId('nav').valueAsNumber,
+    cash: byId('cash').valueAsNumber,
+    shares: byId('shares').valueAsNumber,
+  };
+  if (symbols.length > 1) {
+    delete settings.symbol;
+    settings.symbols = symbols;
+    settings.shares = 0;
+  }
+  if (!settings.expiry || !Number.isFinite(settings.nav) || !Number.isFinite(settings.cash)
+      || !Number.isInteger(settings.shares)) {
+    showStatus('Check the expiration and account inputs.');
+    return;
+  }
+  setScanBusy(true);
+  output.replaceChildren();
+  byId('intro').hidden = true;
+  showStatus(ranking ? 'Running model ranking\u2026' : 'Loading contracts\u2026');
+  try {
+    const endpoint = ranking
+      ? (symbols.length > 1 ? '/api/scans' : '/api/scan')
+      : (symbols.length > 1 ? '/api/prototypes' : '/api/prototype');
+    const data = await request(endpoint, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(settings),
+    });
+    if (currentSymbols().join(',') !== symbols.join(',')) {
+      showStatus('Load dates for the new symbol.');
+    } else if (symbols.length === 1 || (data.status === 'error' && !Array.isArray(data.results))) {
+      if (ranking) renderScan(data);
+      else renderPrototype(data);
+    } else if (!Array.isArray(data.results)) {
+      throw new Error('The server returned an invalid scan result.');
+    } else {
+      if (ranking) renderBatch(data, 'Model results use the same account inputs for each ticker.');
+      else renderPrototypeBatch(data);
+    }
+  } catch (error) {
+    showStatus(error.message);
+  } finally {
+    setScanBusy(false);
+  }
+});
+</script></body></html>

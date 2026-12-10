@@ -21,16 +21,16 @@ New code lives only in these new packages:
 
     data/      market data feeds, caching, normalization
     quant/     pricing, volatility, densities, risk  (owned by lead)
-    strategy/  contract selection, wheel state valuation  (owned by lead)
+    strategy/  contract selection, wheel state valuation, local v2 workbench
     research/  qualitative / fundamental analysis
     backtest/  walk-forward validation
     engine.py  orchestration  (owned by lead)
 
 ## Hard product constraints (inherited from the owner's handoff)
 
-1. **$0 data budget.** No paid feeds, no new subscriptions, no funding
-   transfers. Only sources that work without payment or an account.
-2. **Read-only, local.** No broker connection, no order placement, no Robinhood
+1. **$0 data budget.** No paid feeds, paid subscriptions, or funding transfers.
+   The owner may sign in to a provider for free, entitled market data.
+2. **Read-only, local.** Quote-only OpenD access is allowed. No trading API, no order placement, no Robinhood
    integration, no deployment, no exposing the loopback server beyond
    `127.0.0.1`.
 3. **Never silently relax a filter.** Returning "no trade" is a valid and
@@ -79,6 +79,9 @@ class OptionQuote:
     in_the_money: bool | None
     contract_symbol: str        # provider's contract id, e.g. AAPL261211C00120000
     source: str                 # e.g. 'yahoo', 'nasdaq'
+    bid_size: int | None = None # contracts at the bid
+    quote_asof: datetime | None = None # older bid/ask event timestamp, UTC
+    standard_deliverable: bool | None = None # verified physical 100-share deliverable
 
 @dataclass(frozen=True)
 class ChainSnapshot:
@@ -91,6 +94,7 @@ class ChainSnapshot:
     source: str
     delay_minutes: int | None   # 15 for delayed feeds, None if unknown
     warnings: tuple[str, ...]   # human-readable caveats, never empty if degraded
+    live_verified: bool = False # entitled consolidated live stock and option quotes
 
 @dataclass(frozen=True)
 class Bars:
@@ -164,6 +168,28 @@ class Fundamentals:
 
 Anything a source cannot supply must be `None` — **never a fabricated default,
 never 0.0 used to mean "unknown".**
+
+Live scans require affirmative quote coverage and a zero-minute delay. The
+underlying timestamp, a last trade, and the time at which a book was fetched
+cannot establish the age of the option bid or ask. A provider flag or lot size
+alone does not verify a physical deliverable. Report unverified live coverage
+as an error and leave rankings empty.
+
+## Local v2 workbench
+
+From the checkout root, install the model and OpenD client dependencies and
+launch the separate v2 workbench:
+
+```sh
+python -m pip install -r requirements-v2.txt -r requirements-futu.txt
+python -m strategy.workbench
+```
+
+Open http://127.0.0.1:8766/. If using Futu or Moomoo, sign in privately in
+OpenD and keep it on 127.0.0.1:11111. The workbench can read listed expirations
+and report quote diagnostics. Live rankings require separately verified
+entitlement, quote clocks, and contract deliverables. Account inputs stay in
+the browser session and are submitted only to the local process.
 
 ## Required public API — `data/feeds.py`
 

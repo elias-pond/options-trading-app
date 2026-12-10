@@ -148,7 +148,7 @@ class SourceUnreachable(MarketDataError):
 
 
 # ---------------------------------------------------------------------------
-# Contract dataclasses (verbatim field names, order and types)
+# Contract dataclasses
 # ---------------------------------------------------------------------------
 
 
@@ -167,6 +167,10 @@ class OptionQuote:
     in_the_money: bool | None
     contract_symbol: str  # provider's contract id, e.g. AAPL261211C00120000
     source: str  # e.g. 'yahoo', 'nasdaq'
+    bid_size: int | None = None  # contracts at the bid
+    quote_asof: datetime | None = None  # older of the bid and ask event times, UTC
+    standard_deliverable: bool | None = None  # independently verified 100 shares
+    quote_latest_asof: datetime | None = None  # newer of the bid and ask event times, UTC
 
 
 @dataclass(frozen=True)
@@ -180,6 +184,8 @@ class ChainSnapshot:
     source: str
     delay_minutes: int | None  # 15 for delayed feeds, None if unknown
     warnings: tuple[str, ...]  # human-readable caveats, never empty if degraded
+    live_verified: bool = False  # entitled consolidated live stock and option quotes
+    latest_asof: datetime | None = None  # newer underlying bid/ask event time
 
 
 @dataclass(frozen=True)
