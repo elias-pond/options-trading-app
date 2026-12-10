@@ -1,8 +1,9 @@
 """Read-only Tradier production market-data adapter.
 
 The API token is read from the server process environment and never cached.
-Quote access alone does not verify a contract's physical deliverable or the
-account's market-data entitlement, so ranking remains gated pending evidence.
+Tradier documents consolidated real-time stock and option quotes for its
+production Brokerage API. Quote timestamps still require freshness checks.
+Contract physical deliverables require separate verification.
 """
 from __future__ import annotations
 
@@ -182,9 +183,9 @@ class TradierMarketData:
             (calls if kind == "C" else puts).append(quote)
         return ChainSnapshot(symbol=symbol, expiry=expiry, asof=stock_asof, spot=(_number(stock["bid"]) + _number(stock["ask"])) / 2,
                              calls=tuple(calls), puts=tuple(puts), source=SOURCE,
-                             delay_minutes=None, live_verified=False,
+                             delay_minutes=0, live_verified=True,
                              latest_asof=_quote_latest_time(stock),
-                             warnings=("Tradier quote entitlement and contract deliverables require verification.",))
+                             warnings=("Tradier production data is documented as real-time; quote timestamps must be checked. Contract deliverables require verification.",))
 
     def daily_bars(self, symbol):
         symbol = self._symbol(symbol)

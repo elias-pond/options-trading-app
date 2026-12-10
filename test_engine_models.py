@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from data.feeds import Bars, ChainSnapshot, OptionQuote
+from data.feeds import DataUnavailable
 from engine import scan
 
 AVAILABLE = all(importlib.util.find_spec(name) for name in
@@ -58,6 +59,19 @@ class SyntheticProvider:
 
 @unittest.skipUnless(AVAILABLE, "requires numpy, scipy, and exchange_calendars")
 class NumericalEngineTests(unittest.TestCase):
+    def test_data_failures_explain_which_input_is_missing(self):
+        args = dict(symbol="TEST", expiry=EXPIRY, kind="P", nav=10000,
+                    cash=10000, asof=ASOF)
+        provider = SyntheticProvider()
+        with patch.object(provider, "daily_bars", side_effect=DataUnavailable("private detail")):
+            result = scan(provider, **args)
+        self.assertEqual(result.error_code, "DAILY_HISTORY_UNAVAILABLE")
+        self.assertNotIn("private detail", result.message)
+        with patch.object(provider, "fundamentals", side_effect=DataUnavailable("private detail")):
+            result = scan(provider, **args)
+        self.assertEqual(result.error_code, "EVENT_DATA_UNAVAILABLE")
+        self.assertNotIn("private detail", result.message)
+
     def test_put_and_covered_call_reach_real_model_and_are_deterministic(self):
         provider = SyntheticProvider()
         for kind in ("P", "C"):

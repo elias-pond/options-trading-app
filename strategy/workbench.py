@@ -283,6 +283,9 @@ def create_server(port: int = 8766, *, provider_factory=TradierMarketData, clock
             asof = clock()
             if run_scan is not None:
                 return run_scan(provider, settings, asof)
+            if isinstance(provider, TradierMarketData):
+                from data.enriched import EnrichedMarketData
+                provider = EnrichedMarketData(primary=provider)
             return _scan(provider, settings, asof, clock=clock, diagnostics=diagnostics)
 
         def _run_prototype(self, settings: dict) -> dict:

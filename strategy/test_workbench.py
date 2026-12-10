@@ -111,6 +111,18 @@ class WorkbenchTests(unittest.TestCase):
         self.assertEqual((status, body["status"]), (200, "no_trade"))
         self.assertEqual(recorded[0], ({**payload, "expiry": date(2026, 12, 18)}, NOW))
 
+    def test_tradier_ranking_uses_enriched_market_data(self):
+        from data.enriched import EnrichedMarketData
+        from data.tradier import TradierMarketData
+
+        payload = {"symbol": "AAPL", "expiry": FRIDAY.isoformat(), "kind": "P",
+                   "nav": 6500, "cash": 6500, "shares": 0}
+        with patch("strategy.workbench._scan", return_value={"status": "no_trade"}) as scan:
+            with fixture_server(provider_factory=lambda: TradierMarketData(token="fixture")) as conn:
+                status, body = read_json(conn, "POST", "/api/scan", payload=payload)
+        self.assertEqual((status, body["status"]), (200, "no_trade"))
+        self.assertIsInstance(scan.call_args.args[0], EnrichedMarketData)
+
     def test_batch_preserves_order_and_reports_partial_coverage(self):
         def run_scan(provider, settings, asof):
             self.assertEqual(settings["expiry"], FRIDAY)

@@ -18,7 +18,7 @@ class TradierTests(unittest.TestCase):
         self.assertEqual(requests[0].get_header("Authorization"), "Bearer secret")
         self.assertNotIn("secret", requests[0].full_url)
 
-    def test_chain_uses_older_bid_ask_and_fails_closed(self):
+    def test_production_chain_records_quote_times_and_unverified_deliverable(self):
         responses = [
             {"quotes": {"quote": {"symbol": "AAPL", "bid": 99, "ask": 101,
                                      "bid_date": 1796914800, "ask_date": 1796914801000}}},
@@ -37,7 +37,8 @@ class TradierTests(unittest.TestCase):
         self.assertEqual(chain.latest_asof, datetime.fromtimestamp(1796914801, timezone.utc))
         self.assertEqual(chain.puts[0].bid_size, 3)
         self.assertIsNone(chain.puts[0].standard_deliverable)
-        self.assertFalse(chain.live_verified)
+        self.assertTrue(chain.live_verified)
+        self.assertEqual(chain.delay_minutes, 0)
 
     def test_auth_error_does_not_expose_credentials(self):
         def opener(request, timeout):

@@ -1,5 +1,18 @@
 # Wheel Lab v2 development handoff
 
+## Model ranking sources
+
+The workbench has a separate model-ranking action. It uses Tradier production
+quotes and daily history, Yahoo fundamentals and event data, and optionally
+Alpaca paper contract metadata to verify deliverables. Tradier production
+documents consolidated real-time data; timestamps are checked independently.
+Set `APCA_API_KEY_ID` and `APCA_API_SECRET_KEY` in the server environment to
+enable Alpaca paper metadata. These credentials must never be committed.
+Actual Alpaca access and a complete live model scan remain untested. Yahoo may
+return an estimated or unavailable earnings date; such contracts remain
+excluded by the existing model gate. Tradier daily history may be unadjusted.
+The user's FactSet Financial Highlights access remains separate and unintegrated.
+
 ## Tradier contract explorer
 
 The local workbench now offers a provisional contract explorer for

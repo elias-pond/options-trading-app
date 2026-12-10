@@ -53,7 +53,9 @@ def _quote_rejections(quote, symbol: str, expiry: date, asof: datetime, side: st
     reasons = []
     if quote.symbol != symbol or quote.expiry != expiry or quote.kind != side:
         reasons.append("MISMATCHED_CONTRACT")
-    if not _fresh(getattr(quote, "quote_asof", None), asof):
+    latest = getattr(quote, "quote_latest_asof", None)
+    if (not _fresh(getattr(quote, "quote_asof", None), asof)
+            or (latest is not None and not _fresh(latest, asof))):
         reasons.append("OPTION_QUOTE_TIME_UNVERIFIED_OR_STALE")
     size = getattr(quote, "bid_size", None)
     if type(size) is not int or size < 0:
@@ -99,6 +101,9 @@ def scan(data, *, symbol: str, expiry: date, kind: str, nav: float, cash: float,
     try:
         if expiry not in data.expirations(symbol):
             return fail("EXPIRY_NOT_LISTED", "Choose a listed expiration for this symbol.")
+        prepare_scan = getattr(data, "prepare_scan", None)
+        if callable(prepare_scan):
+            prepare_scan(symbol, expiry)
         chain = data.chain(symbol, expiry)
     except MarketDataError as exc:
         message = getattr(exc, "public_message", None)
@@ -120,7 +125,9 @@ def scan(data, *, symbol: str, expiry: date, kind: str, nav: float, cash: float,
     ]
     if (getattr(chain, "live_verified", None) is not True or chain.delay_minutes != 0
             or chain.symbol != symbol or chain.expiry != expiry
-            or not _fresh(chain.asof, asof)):
+            or not _fresh(chain.asof, asof)
+            or (getattr(chain, "latest_asof", None) is not None
+                and not _fresh(chain.latest_asof, asof))):
         rejected = tuple(_row(q, ("LIVE_COVERAGE_UNVERIFIED_OR_STALE", *reasons))
                          for q, reasons, side in tagged if side == kind)
         result = replace(result, rejected=rejected)
@@ -165,14 +172,31 @@ def scan(data, *, symbol: str, expiry: date, kind: str, nav: float, cash: float,
         return fail(code, "The listed expiration does not match an available trading session.")
     T = years_to_expiry(asof, expiry)
     try:
+        daily = data.daily_bars(symbol)
+    except MarketDataError as exc:
+        code = "DAILY_HISTORY_UNAVAILABLE"
+        result = replace(result, rejected=(*rejected, *(_row(q, (code,)) for q in selected)))
+        return fail(code, getattr(exc, "public_message", None) or "Daily price history is unavailable.")
+    try:
+        fundamentals = data.fundamentals(symbol)
+    except MarketDataError as exc:
+        code = "EVENT_DATA_UNAVAILABLE"
+        result = replace(result, rejected=(*rejected, *(_row(q, (code,)) for q in selected)))
+        return fail(code, getattr(exc, "public_message", None) or "Earnings and dividend information is unavailable.")
+    try:
         if T <= 0 or sessions is None or not math.isfinite(chain.spot) or chain.spot <= 0:
             raise ValueError("Invalid expiry, market calendar or underlying price")
-        daily = data.daily_bars(symbol)
         completed = [i for i, timestamp in enumerate(daily.timestamps)
                      if timestamp.utcoffset() is not None and timestamp.astimezone(ET).date() < today]
         daily = replace(daily, **{field: tuple(getattr(daily, field)[i] for i in completed)
                                  for field in ("timestamps", "open", "high", "low", "close", "volume")})
-        fundamentals = data.fundamentals(symbol)
+        input_warnings = [f"Daily price history source: {daily.source}."]
+        if not daily.adjusted:
+            input_warnings.append("Daily price history is unadjusted; corporate actions may distort volatility estimates.")
+        fundamental_source = getattr(fundamentals, "source", None)
+        if fundamental_source:
+            input_warnings.append(f"Fundamental and event data source: {fundamental_source}.")
+        result = replace(result, warnings=(*result.warnings, *input_warnings))
         forecast = forecast_volatility(symbol, asof=asof, expiry=expiry, daily_bars=daily,
                                        trading_days_to_expiry=sessions)
         fit_quotes = [q for q, reasons, _ in tagged if not reasons]

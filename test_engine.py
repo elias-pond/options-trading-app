@@ -53,6 +53,22 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(live.error_code, "MARKET_SESSION_UNVERIFIED")
         self.assertEqual(live.asof, later)
 
+    def test_future_newer_bid_or_ask_is_rejected(self):
+        self.option.quote_latest_asof = ASOF + timedelta(seconds=1)
+        result = self.run_scan()
+        self.assertIn("OPTION_QUOTE_TIME_UNVERIFIED_OR_STALE", result.rejected[0]["rejections"])
+        self.option.quote_latest_asof = ASOF
+        self.chain.latest_asof = ASOF + timedelta(seconds=1)
+        self.assertEqual(self.run_scan().error_code, "LIVE_COVERAGE_UNVERIFIED_OR_STALE")
+
+    def test_provider_prepares_inputs_before_fetching_chain(self):
+        order = []
+        self.data.prepare_scan.side_effect = lambda symbol, expiry: order.append("prepare")
+        self.data.chain.side_effect = lambda symbol, expiry: (order.append("chain"), self.chain)[1]
+        with patch("engine._xnys_calendar", return_value=None):
+            self.run_scan()
+        self.assertEqual(order, ["prepare", "chain"])
+
     def test_invalid_individual_quote_is_rejected(self):
         self.option.bid = None
         result = self.run_scan()

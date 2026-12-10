@@ -7,6 +7,7 @@
 .sandbox-controls { margin-top: 20px; padding-top: 4px; border-top: 1px solid #333; }
 .sandbox-controls button { margin-top: 10px; }
 .panel { min-width: 0; }
+#rank { width: 100%; margin-top: 10px; }
 .table-scroll { max-width: 100%; overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; font-size: 13px; text-align: left; }
 th, td { padding: 12px 10px; border-bottom: 1px solid #333; white-space: nowrap; }
@@ -26,7 +27,9 @@ td:first-child { white-space: normal; overflow-wrap: anywhere; }
 <label for="expiry">Expiration</label><select id="expiry" required><option value="">Load available dates</option></select>
 <div class="row"><div><label for="nav">Account value ($)</label><input id="nav" type="number" min="0.01" step="any" placeholder="Account value" required></div><div><label for="cash">Settled cash ($)</label><input id="cash" type="number" min="0" step="any" placeholder="Available cash" required></div></div>
 <label for="shares">Unencumbered shares of this symbol</label><input id="shares" type="number" min="0" step="1" value="0">
-<button class="primary" id="scan" type="submit">Explore contracts</button></form>
+<button class="primary" id="scan" type="submit">Explore contracts</button>
+<button type="submit" id="rank">Run model ranking</button></form>
+<p class="muted">Model ranking requires verified live quotes and the model's required data. Contracts that do not pass its checks are excluded.</p>
 <div class="sandbox-controls">
   <label for="sandbox-expiry">Example expiration date</label><input id="sandbox-expiry" type="date">
   <button type="button" id="sandbox">Try offline example</button>
@@ -331,7 +334,7 @@ function renderPrototypeBatch(data) {
 }
 
 function setScanBusy(busy) {
-  for (const id of ['load', 'scan', 'sandbox', 'indicative']) byId(id).disabled = busy;
+  for (const id of ['load', 'scan', 'rank', 'sandbox', 'indicative']) byId(id).disabled = busy;
 }
 
 function currentSymbols() {
@@ -399,6 +402,7 @@ byId('load').addEventListener('click', async () => {
 
 form.addEventListener('submit', async event => {
   event.preventDefault();
+  const ranking = event.submitter && event.submitter.id === 'rank';
   let symbols;
   try { symbols = validatedSymbols(); }
   catch (error) { showStatus(error.message); return; }
@@ -428,9 +432,12 @@ form.addEventListener('submit', async event => {
   setScanBusy(true);
   output.replaceChildren();
   byId('intro').hidden = true;
-  showStatus('Loading contracts\u2026');
+  showStatus(ranking ? 'Running model ranking\u2026' : 'Loading contracts\u2026');
   try {
-    const data = await request(symbols.length > 1 ? '/api/prototypes' : '/api/prototype', {
+    const endpoint = ranking
+      ? (symbols.length > 1 ? '/api/scans' : '/api/scan')
+      : (symbols.length > 1 ? '/api/prototypes' : '/api/prototype');
+    const data = await request(endpoint, {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify(settings),
@@ -438,11 +445,13 @@ form.addEventListener('submit', async event => {
     if (currentSymbols().join(',') !== symbols.join(',')) {
       showStatus('Load dates for the new symbol.');
     } else if (symbols.length === 1 || (data.status === 'error' && !Array.isArray(data.results))) {
-      renderPrototype(data);
+      if (ranking) renderScan(data);
+      else renderPrototype(data);
     } else if (!Array.isArray(data.results)) {
       throw new Error('The server returned an invalid scan result.');
     } else {
-      renderPrototypeBatch(data);
+      if (ranking) renderBatch(data, 'Model results use the same account inputs for each ticker.');
+      else renderPrototypeBatch(data);
     }
   } catch (error) {
     showStatus(error.message);
