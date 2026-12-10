@@ -4,6 +4,8 @@
 :root{color-scheme:dark;font-family:Inter,system-ui,sans-serif;background:#0c0c0c;color:#eee}*{box-sizing:border-box}body{margin:0}header{border-bottom:1px solid #292929;padding:20px 5vw;display:flex;justify-content:space-between;align-items:center}header strong{font-size:19px;letter-spacing:-.05em}header span,.muted{color:#aaa;font-size:13px}main{max-width:1260px;margin:auto;padding:55px 5vw}h1{font-size:clamp(34px,5vw,57px);letter-spacing:-.06em;margin:10px 0}h2{font-size:18px;margin:0 0 20px}p{color:#aaa;line-height:1.6}.eyebrow{font-size:11px;letter-spacing:.17em;color:#aaa;text-transform:uppercase}.layout{display:grid;grid-template-columns:350px 1fr;gap:22px;margin-top:40px}.panel{background:#151515;border:1px solid #2a2a2a;border-radius:12px;padding:24px}.row{display:grid;grid-template-columns:1fr 1fr;gap:12px}label{display:block;font-size:12px;color:#bdbdbd;margin:16px 0 7px}input,select,button{font:inherit}input,select{width:100%;padding:12px;background:#0e0e0e;border:1px solid #393939;color:#fff;border-radius:6px}button{cursor:pointer;border-radius:6px;padding:12px 15px;border:1px solid #555;background:#242424;color:#fff}button.primary{background:#eee;color:#111;border-color:#eee;font-weight:650;width:100%;margin-top:24px}button:disabled{opacity:.45;cursor:wait}button:hover:not(:disabled){filter:brightness(1.2)}.ticker{display:flex;gap:8px}.ticker input{min-width:0}.result{min-height:400px}.status{padding:14px;border:1px solid #505050;background:#222;border-radius:6px;margin:14px 0;color:#eee;line-height:1.5}.hidden{display:none}.card{padding:18px 0;border-top:1px solid #333}.card h3{font-size:17px;margin:0 0 14px}.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}.metrics span{display:block;color:#aaa;font-size:12px;margin-bottom:6px}.metrics strong{font-size:15px}ul{padding-left:18px;color:#bbb;line-height:1.6;overflow-wrap:anywhere}@media(max-width:800px){.layout{grid-template-columns:1fr}.metrics{grid-template-columns:repeat(2,1fr)}main{padding-top:35px}}:focus-visible{outline:2px solid white;outline-offset:2px}
 .connection { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
 .connection .muted { overflow-wrap: anywhere; }
+.sandbox-controls { margin-top: 20px; padding-top: 4px; border-top: 1px solid #333; }
+.sandbox-controls button { margin-top: 10px; }
 </style></head><body><header><strong>WHEEL LAB</strong><span>Options research · Local workspace</span></header><main>
 <h1>Options scanner</h1><p>Screen cash-secured puts and covered calls for a listed expiration.</p>
 <div class="connection">
@@ -11,12 +13,18 @@
   <span id="connection-status" class="muted" role="status">OpenD status unchecked.</span>
 </div>
 <div class="layout"><section class="panel"><h2>Scan settings</h2><form id="form">
-<label for="symbol">Underlying symbol</label><div class="ticker"><input id="symbol" maxlength="6" placeholder="e.g. AAPL" autocomplete="off" required><button type="button" id="load">Load dates</button></div>
+<label for="symbol">Underlying symbols</label><div class="ticker"><input id="symbol" maxlength="100" placeholder="e.g. AAPL, MSFT" autocomplete="off" aria-describedby="symbol-help" required><button type="button" id="load">Load dates</button></div>
+<p id="symbol-help" class="muted">Enter up to 10 comma-separated tickers for puts. Covered calls use one ticker. Dates come from the first ticker and are verified separately for each scan.</p>
 <label for="kind">Strategy</label><select id="kind"><option value="P">Cash-secured put</option><option value="C">Covered call</option></select>
 <label for="expiry">Expiration</label><select id="expiry" required><option value="">Load available dates</option></select>
 <div class="row"><div><label for="nav">Account value ($)</label><input id="nav" type="number" min="0.01" step="any" placeholder="Account value" required></div><div><label for="cash">Settled cash ($)</label><input id="cash" type="number" min="0" step="any" placeholder="Available cash" required></div></div>
 <label for="shares">Unencumbered shares of this symbol</label><input id="shares" type="number" min="0" step="1" value="0">
-<button class="primary" id="scan" type="submit">Scan contracts</button></form></section>
+<button class="primary" id="scan" type="submit">Scan contracts</button></form>
+<div class="sandbox-controls">
+  <label for="sandbox-expiry">Example expiration date</label><input id="sandbox-expiry" type="date">
+  <button type="button" id="sandbox">Try offline example</button>
+  <p class="muted">Uses fictional quotes and sample account values for blank fields.</p>
+</div></section>
 <section class="panel result" aria-live="polite"><h2 id="heading">Scan results</h2><p id="intro">Choose a symbol and expiration to get started.</p><div id="status" class="status hidden" role="status"></div><div id="output"></div></section></div></main>
 <script>
 const byId = id => document.getElementById(id);
@@ -26,6 +34,41 @@ const output = byId('output');
 const expiryInput = byId('expiry');
 const currency = new Intl.NumberFormat('en-US', {style: 'currency', currency: 'USD'});
 let loadedSymbol = '';
+const sandboxDate = new Date();
+sandboxDate.setUTCDate(sandboxDate.getUTCDate() + ((5 - sandboxDate.getUTCDay() + 7) % 7 || 7));
+byId('sandbox-expiry').value = sandboxDate.toISOString().slice(0, 10);
+
+byId('sandbox').addEventListener('click', async () => {
+  const kind = byId('kind').value;
+  let symbols;
+  try { symbols = validatedSymbols(kind === 'C' ? ['AAPL'] : ['AAPL', 'MSFT']); }
+  catch (error) { showStatus(error.message); return; }
+  const nav = byId('nav').value === '' ? 6000 : byId('nav').valueAsNumber;
+  const cash = byId('cash').value === '' ? 6000 : byId('cash').valueAsNumber;
+  const shares = byId('shares').valueAsNumber;
+  const expiry = byId('sandbox-expiry').value;
+  if (!expiry || !Number.isFinite(nav) || nav <= 0 || !Number.isFinite(cash) || cash < 0 || !Number.isInteger(shares) || shares < 0) {
+    showStatus('Enter an example expiration and valid account inputs.');
+    return;
+  }
+  setScanBusy(true);
+  output.replaceChildren();
+  byId('intro').hidden = true;
+  showStatus('Loading fictional offline examples.');
+  try {
+    const data = await request('/api/sandbox', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({symbols, expiry, kind, nav, cash, shares}),
+    });
+    if (data.status === 'error') { renderScan(data); return; }
+    if (data.mode !== 'synthetic' || !Array.isArray(data.results)) throw new Error('The example response is unavailable.');
+    renderBatch(data, 'Fictional offline examples.');
+  } catch (error) {
+    showStatus(error.message);
+  } finally {
+    setScanBusy(false);
+  }
+});
 
 byId('check-connection').addEventListener('click', async event => {
   const button = event.currentTarget;
@@ -76,17 +119,17 @@ async function request(url, options) {
   return data;
 }
 
-function addNotes(title, rows) {
+function addNotes(title, rows, parent = output) {
   if (!Array.isArray(rows) || rows.length === 0) return;
-  const section = item('details', '', output);
+  const section = item('details', '', parent);
   section.open = title === 'Coverage notes';
   item('summary', title + ' (' + rows.length + ')', section);
   const list = item('ul', '', section);
   for (const row of rows) item('li', row, list);
 }
 
-function renderCandidate(candidate) {
-  const card = item('article', '', output);
+function renderCandidate(candidate, parent = output) {
+  const card = item('article', '', parent);
   card.className = 'card';
   item('h3', candidate.contract_symbol || (candidate.symbol + ' \u00b7 ' + money(candidate.strike)), card);
   const grid = item('div', '', card);
@@ -109,26 +152,56 @@ function renderCandidate(candidate) {
   }
 }
 
-function renderScan(data) {
+function renderScan(data, parent = output, updateStatus = true) {
   const error = data.status === 'error';
   const message = data.message || (error ? 'Verified live market data is unavailable.' : 'Scan complete.');
-  showStatus(message);
-  if (data.source) item('p', 'Source \u00b7 ' + data.source, output);
-  if (data.asof) item('p', 'Valuation time \u00b7 ' + data.asof + ' (UTC)', output);
-  addNotes('Coverage notes', data.warnings);
+  if (updateStatus) showStatus(message);
+  else item('p', message, parent);
+  if (data.source) item('p', 'Source \u00b7 ' + data.source, parent);
+  if (data.asof) item('p', 'Valuation time \u00b7 ' + data.asof + ' (UTC)', parent);
+  addNotes('Coverage notes', data.warnings, parent);
   if (!error && Array.isArray(data.candidates)) {
-    for (const candidate of data.candidates) renderCandidate(candidate);
+    for (const candidate of data.candidates) renderCandidate(candidate, parent);
   }
   if (Array.isArray(data.rejected)) {
     addNotes('Rejected contracts', data.rejected.map(row => {
       const contract = row.contract_symbol || money(row.strike);
       return contract + ' \u00b7 ' + (row.rejections || []).join(', ');
-    }));
+    }), parent);
   }
 }
 
-function currentSymbol() {
-  return byId('symbol').value.trim().toUpperCase();
+function renderBatch(data, message) {
+  showStatus(message);
+  for (const result of data.results) {
+    const section = item('section', '', output);
+    section.className = 'card';
+    item('h3', result.symbol, section);
+    renderScan(result, section, false);
+  }
+}
+
+function setScanBusy(busy) {
+  for (const id of ['load', 'scan', 'sandbox']) byId(id).disabled = busy;
+}
+
+function currentSymbols() {
+  return byId('symbol').value.trim().toUpperCase().split(',').map(value => value.trim());
+}
+
+function validatedSymbols(fallback = []) {
+  const entered = byId('symbol').value.trim();
+  const symbols = entered || fallback.length === 0 ? currentSymbols() : fallback;
+  if (symbols.length > 10 || symbols.some(symbol => !/^[A-Z]{1,6}$/.test(symbol))) {
+    throw new Error('Enter 1 to 10 valid U.S. ticker symbols separated by commas.');
+  }
+  if (new Set(symbols).size !== symbols.length) {
+    throw new Error('Enter each ticker only once.');
+  }
+  if (byId('kind').value === 'C' && symbols.length > 1) {
+    throw new Error('Covered-call scans require one ticker and its unencumbered shares.');
+  }
+  return symbols;
 }
 
 byId('symbol').addEventListener('input', () => {
@@ -137,12 +210,11 @@ byId('symbol').addEventListener('input', () => {
 });
 
 byId('load').addEventListener('click', async () => {
-  const symbol = currentSymbol();
-  if (!symbol) {
-    showStatus('Enter an underlying symbol.');
-    return;
-  }
-  byId('load').disabled = true;
+  let symbols;
+  try { symbols = validatedSymbols(); }
+  catch (error) { showStatus(error.message); return; }
+  const symbol = symbols[0];
+  setScanBusy(true);
   loadedSymbol = '';
   expiryInput.replaceChildren(new Option('Loading available dates', ''));
   output.replaceChildren();
@@ -150,7 +222,7 @@ byId('load').addEventListener('click', async () => {
   showStatus('Loading listed expirations\u2026');
   try {
     const data = await request('/api/expirations?symbol=' + encodeURIComponent(symbol));
-    if (currentSymbol() !== symbol) {
+    if (currentSymbols()[0] !== symbol) {
       showStatus('Load dates for the new symbol.');
       return;
     }
@@ -167,18 +239,21 @@ byId('load').addEventListener('click', async () => {
     const loadedDate = data.expirations.includes(data.default_expiry) ? data.default_expiry : '';
     expiryInput.value = loadedDate;
     loadedSymbol = symbol;
-    showStatus((loadedDate ? 'Weekly expiration selected. ' : 'Choose a listed date. ') + 'Source \u00b7 ' + data.source);
+    showStatus((loadedDate ? 'Weekly expiration selected. ' : 'Choose a listed date. ') + 'Dates for ' + symbol + '. Source \u00b7 ' + data.source);
   } catch (error) {
     expiryInput.replaceChildren(new Option('Dates unavailable', ''));
     showStatus(error.message);
   } finally {
-    byId('load').disabled = false;
+    setScanBusy(false);
   }
 });
 
 form.addEventListener('submit', async event => {
   event.preventDefault();
-  const symbol = currentSymbol();
+  let symbols;
+  try { symbols = validatedSymbols(); }
+  catch (error) { showStatus(error.message); return; }
+  const symbol = symbols[0];
   if (symbol !== loadedSymbol) {
     showStatus('Load expiration dates for this symbol first.');
     return;
@@ -191,29 +266,42 @@ form.addEventListener('submit', async event => {
     cash: byId('cash').valueAsNumber,
     shares: byId('shares').valueAsNumber,
   };
+  if (symbols.length > 1) {
+    delete settings.symbol;
+    settings.symbols = symbols;
+    settings.shares = 0;
+  }
   if (!settings.expiry || !Number.isFinite(settings.nav) || !Number.isFinite(settings.cash)
       || !Number.isInteger(settings.shares)) {
     showStatus('Check the expiration and account inputs.');
     return;
   }
-  byId('scan').disabled = true;
-  byId('load').disabled = true;
+  setScanBusy(true);
   output.replaceChildren();
   byId('intro').hidden = true;
   showStatus('Checking market coverage\u2026');
   try {
-    const data = await request('/api/scan', {
+    const data = await request(symbols.length > 1 ? '/api/scans' : '/api/scan', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify(settings),
     });
-    if (currentSymbol() === symbol) renderScan(data);
-    else showStatus('Load dates for the new symbol.');
+    if (currentSymbols().join(',') !== symbols.join(',')) {
+      showStatus('Load dates for the new symbol.');
+    } else if (symbols.length === 1 || (data.status === 'error' && !Array.isArray(data.results))) {
+      renderScan(data);
+    } else if (!Array.isArray(data.results)) {
+      throw new Error('The server returned an invalid scan result.');
+    } else {
+      const message = data.status === 'error'
+        ? 'Verified live coverage is unavailable for every requested ticker.'
+        : 'Each result is an alternative using the same account funds.';
+      renderBatch(data, message);
+    }
   } catch (error) {
     showStatus(error.message);
   } finally {
-    byId('scan').disabled = false;
-    byId('load').disabled = false;
+    setScanBusy(false);
   }
 });
 </script></body></html>

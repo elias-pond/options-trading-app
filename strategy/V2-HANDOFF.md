@@ -16,10 +16,19 @@ python -m strategy.workbench
 
 Open http://127.0.0.1:8766/ and select **Check OpenD connection** to see
 whether the SDK, local listener, or quote-server sign-in needs attention.
+Select **Try offline example** to see synthetic results immediately. Blank
+ticker and cash fields use sample values for that action. The example runs
+without OpenD.
 Use the account inputs for settled cash and unencumbered shares.
 When OpenD is available, load the provider's listed dates
 and select a put or covered call. The existing v1 app remains accessible
 through `python scanner.py`.
+
+For cash-secured puts, enter up to 10 comma-separated symbols and load dates.
+The first ticker provides the dates in the selector. Each ticker must have
+the selected expiration to qualify, and its result displays the coverage
+status separately. Each put is an alternative sized against the same cash
+balance. Covered calls use the shares available for one symbol.
 
 | Area | Current implementation |
 | --- | --- |
@@ -64,5 +73,8 @@ python -m unittest discover -s . -p "test_*.py"
 GitHub Actions installed the model dependencies and passed all 251 tests,
 including both synthetic numerical tests. The workbench showed OpenD setup
 errors and simulated connection success at desktop and mobile widths.
-OpenD was unreachable locally, so live quote coverage and entitlements remain
-unverified. [Full test run](https://github.com/elias-pond/options-trading-app/actions/runs/48484693388)
+The owner's Futu OpenD later connected, and its quote-rights screen showed
+no permission for U.S. options. Listed expiration checks for AAL and AAPL
+failed. The owner reported that moomoo also required payment for the
+needed options data. A free live source meeting the account constraints
+remains unverified. [Baseline test run](https://github.com/elias-pond/options-trading-app/actions/runs/48484693388)

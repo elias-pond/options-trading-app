@@ -46,6 +46,10 @@ def _connection_error(code: str, message: str) -> dict:
 class FutuUnavailable(DataUnavailable):
     """OpenD setup or qualification failure with a user-facing explanation."""
 
+    def __init__(self, message: str, *, code: str = "OPEND_DATA_UNAVAILABLE"):
+        super().__init__(message)
+        self.code = code
+
     @property
     def public_message(self) -> str:
         return str(self)
@@ -86,8 +90,23 @@ class FutuMarketData:
             if status != self.sdk.RET_OK or not isinstance(state, dict) or state.get("qot_logined") is not True:
                 raise FutuUnavailable("OpenD quote server is unavailable or not signed in.")
             status, rows = context.get_option_expiration_date("US." + symbol)
-            if status != self.sdk.RET_OK or not hasattr(rows, "to_dict"):
-                raise FutuUnavailable("OpenD could not retrieve listed expirations. Check quote rights.")
+            if status != self.sdk.RET_OK:
+                detail = rows.casefold() if isinstance(rows, str) else ""
+                if any(term in detail for term in ("no permission", "no authority", "not entitled",
+                                                     "permission denied", "no quote right")):
+                    raise FutuUnavailable(
+                        "OpenD reports insufficient permission for this request. Check U.S. options quote rights.",
+                        code="OPEND_PERMISSION_DENIED",
+                    )
+                raise FutuUnavailable(
+                    "OpenD could not retrieve listed expirations. Check the symbol and quote session.",
+                    code="OPEND_EXPIRATIONS_UNAVAILABLE",
+                )
+            if not hasattr(rows, "to_dict"):
+                raise FutuUnavailable(
+                    "OpenD returned an invalid expiration response.",
+                    code="OPEND_INVALID_RESPONSE",
+                )
             dates = []
             for row in rows.to_dict("records"):
                 raw = row.get("strike_time")

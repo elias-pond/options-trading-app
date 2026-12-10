@@ -78,13 +78,13 @@ def _listed_expirations(expirations: list[date], asof: datetime) -> dict:
     }
 
 
-def _scan(provider, payload: dict, asof: datetime, *, clock=_now) -> dict:
+def _scan(provider, payload: dict, asof: datetime, *, clock=_now, diagnostics=True) -> dict:
     # Delaying model imports lets the workbench report provider setup problems
     # independently of whether the numerical dependencies have been installed.
     from engine import scan
 
     result = scan(provider, asof=asof, clock=clock, **payload).to_dict()
-    if result["error_code"] == "LIVE_DATA_UNAVAILABLE" and isinstance(provider, FutuMarketData):
+    if diagnostics and result["error_code"] == "LIVE_DATA_UNAVAILABLE" and isinstance(provider, FutuMarketData):
         diagnostics = provider.coverage(payload["symbol"], payload["expiry"], payload["kind"])
         result["warnings"] = [*result["warnings"], *diagnostics]
     return result
@@ -110,6 +110,22 @@ def _scan_input(payload: object) -> dict:
     if not shares.is_integer():
         raise ValueError("Enter a whole number of shares.")
     return dict(symbol=symbol, expiry=expiry, kind=kind, nav=nav, cash=cash, shares=shares)
+
+
+def _batch_input(payload: object) -> tuple[list[str], dict]:
+    if not isinstance(payload, dict):
+        raise ValueError("Send the scan settings as a JSON object.")
+    values = payload.get("symbols")
+    if not isinstance(values, list) or not 1 <= len(values) <= 10:
+        raise ValueError("Enter 1 to 10 ticker symbols.")
+    symbols = [_symbol(value) for value in values]
+    if len(set(symbols)) != len(symbols):
+        raise ValueError("Enter each ticker only once.")
+    settings = _scan_input({**payload, "symbol": symbols[0]})
+    if len(symbols) > 1 and settings["kind"] != "P":
+        raise ValueError("Covered-call scans require one ticker and its unencumbered shares.")
+    del settings["symbol"]
+    return symbols, settings
 
 
 def create_server(port: int = 8766, *, provider_factory=FutuMarketData, clock=_now,
@@ -172,7 +188,8 @@ def create_server(port: int = 8766, *, provider_factory=FutuMarketData, clock=_n
                 provider = provider_factory()
                 dates = _listed_expirations(provider.expirations(symbol), clock())
             except MarketDataError as exc:
-                self._error(HTTPStatus.SERVICE_UNAVAILABLE, "LIVE_DATA_UNAVAILABLE", str(exc))
+                self._error(HTTPStatus.SERVICE_UNAVAILABLE, getattr(exc, "code", "LIVE_DATA_UNAVAILABLE"),
+                            getattr(exc, "public_message", None) or "Market data is unavailable.")
             except ValueError as exc:
                 self._error(HTTPStatus.BAD_REQUEST, "EXPIRATIONS_UNAVAILABLE", str(exc))
             else:
@@ -181,7 +198,7 @@ def create_server(port: int = 8766, *, provider_factory=FutuMarketData, clock=_n
         def do_POST(self) -> None:
             if not self._local_request():
                 return
-            if self.path != "/api/scan":
+            if self.path not in ("/api/scan", "/api/scans", "/api/sandbox"):
                 self._error(HTTPStatus.NOT_FOUND, "NOT_FOUND", "This workbench route does not exist.")
                 return
             if self.headers.get_content_type() != "application/json":
@@ -196,17 +213,22 @@ def create_server(port: int = 8766, *, provider_factory=FutuMarketData, clock=_n
                     payload = json.loads(self.rfile.read(size))
                 except (UnicodeError, ValueError, TimeoutError):
                     raise ValueError("Could not read the JSON scan settings.") from None
-                parameters = _scan_input(payload)
-                provider = provider_factory()
-                asof = clock()
-                if run_scan is None:
-                    result = _scan(provider, parameters, asof, clock=clock)
-                else:
-                    result = run_scan(provider, parameters, asof)
+                if self.path == "/api/sandbox":
+                    from strategy.sandbox import preview
+
+                    symbols, settings = _batch_input(payload)
+                    self._json(HTTPStatus.OK, preview(symbols, **settings))
+                    return
+                if self.path == "/api/scans":
+                    symbols, settings = _batch_input(payload)
+                    self._json(HTTPStatus.OK, self._batch_scan(symbols, settings))
+                    return
+                result = self._run_scan(_scan_input(payload))
                 status = HTTPStatus.SERVICE_UNAVAILABLE if result["status"] == "error" else HTTPStatus.OK
                 self._json(status, result)
             except MarketDataError as exc:
-                self._error(HTTPStatus.SERVICE_UNAVAILABLE, "LIVE_DATA_UNAVAILABLE", str(exc))
+                self._error(HTTPStatus.SERVICE_UNAVAILABLE, getattr(exc, "code", "LIVE_DATA_UNAVAILABLE"),
+                            getattr(exc, "public_message", None) or "Market data is unavailable.")
             except ImportError:
                 self._error(
                     HTTPStatus.SERVICE_UNAVAILABLE,
@@ -215,6 +237,29 @@ def create_server(port: int = 8766, *, provider_factory=FutuMarketData, clock=_n
                 )
             except ValueError as exc:
                 self._error(HTTPStatus.BAD_REQUEST, "INVALID_SCAN_REQUEST", str(exc))
+
+        def _run_scan(self, settings: dict, *, diagnostics=True) -> dict:
+            provider = provider_factory()
+            asof = clock()
+            if run_scan is not None:
+                return run_scan(provider, settings, asof)
+            return _scan(provider, settings, asof, clock=clock, diagnostics=diagnostics)
+
+        def _batch_scan(self, symbols: list[str], settings: dict) -> dict:
+            results = []
+            for symbol in symbols:
+                try:
+                    result = self._run_scan({"symbol": symbol, **settings}, diagnostics=False)
+                except MarketDataError as exc:
+                    result = {
+                        "status": "error", "source": _SOURCE,
+                        "error_code": getattr(exc, "code", "LIVE_DATA_UNAVAILABLE"),
+                        "message": getattr(exc, "public_message", None) or "Market data is unavailable.",
+                    }
+                results.append({**result, "symbol": symbol})
+            failed = sum(result["status"] == "error" for result in results)
+            status = "error" if failed == len(results) else "partial" if failed else "ok"
+            return {"status": status, "results": results}
 
     return ThreadingHTTPServer((_HOST, port), Handler)
 

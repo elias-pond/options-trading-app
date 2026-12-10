@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import patch
 
 from data.feeds import DataUnavailable
+from data.futu import FutuUnavailable
 from strategy.workbench import create_server
 
 NOW = datetime(2026, 12, 10, 15, tzinfo=timezone.utc)
@@ -106,6 +107,40 @@ class WorkbenchTests(unittest.TestCase):
             status, body = read_json(conn, "POST", "/api/scan", payload=payload)
         self.assertEqual((status, body["status"]), (200, "no_trade"))
         self.assertEqual(recorded[0], ({**payload, "expiry": date(2026, 12, 18)}, NOW))
+
+    def test_batch_preserves_order_and_reports_partial_coverage(self):
+        def run_scan(provider, settings, asof):
+            self.assertEqual(settings["expiry"], FRIDAY)
+            self.assertEqual(settings["cash"], 6000)
+            if settings["symbol"] == "AAPL":
+                raise FutuUnavailable("Options permission required.", code="OPEND_PERMISSION_DENIED")
+            return {"status": "no_trade", "rejected": []}
+
+        payload = {"symbols": ["aapl", "MSFT"], "expiry": FRIDAY.isoformat(), "kind": "P",
+                   "nav": 6000, "cash": 6000, "shares": 0}
+        with fixture_server(provider_factory=FixtureProvider, run_scan=run_scan, clock=lambda: NOW) as conn:
+            status, body = read_json(conn, "POST", "/api/scans", payload=payload)
+            self.assertEqual((status, body["status"]), (200, "partial"))
+            self.assertEqual([row["symbol"] for row in body["results"]], ["AAPL", "MSFT"])
+            self.assertEqual(body["results"][0]["error_code"], "OPEND_PERMISSION_DENIED")
+            self.assertEqual(body["results"][1]["status"], "no_trade")
+
+            status, _ = read_json(conn, "POST", "/api/scans", payload={**payload, "kind": "C"})
+            self.assertEqual(status, 400)
+            status, _ = read_json(conn, "POST", "/api/scans", payload={**payload, "symbols": ["AAPL", "aapl"]})
+            self.assertEqual(status, 400)
+
+    def test_sandbox_requires_no_provider_and_identifies_each_example(self):
+        def unused_provider():
+            self.fail("Offline examples must not access a provider.")
+
+        payload = {"symbols": ["AAPL", "MSFT"], "expiry": FRIDAY.isoformat(), "kind": "P",
+                   "nav": 6000, "cash": 6000, "shares": 0}
+        with fixture_server(provider_factory=unused_provider) as conn:
+            status, body = read_json(conn, "POST", "/api/sandbox", payload=payload)
+        self.assertEqual((status, body["mode"]), (200, "synthetic"))
+        self.assertEqual([row["symbol"] for row in body["results"]], payload["symbols"])
+        self.assertTrue(all("fictional" in row["source"] for row in body["results"]))
 
     def test_unavailable_provider_is_an_explicit_error(self):
         class OfflineProvider(FixtureProvider):

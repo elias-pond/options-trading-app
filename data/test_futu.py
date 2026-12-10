@@ -33,6 +33,32 @@ class SDK:
 
 
 class FutuTests(unittest.TestCase):
+    def test_expiration_permission_error_is_safe_and_classified(self):
+        class Denied(Context):
+            def get_option_expiration_date(self, code):
+                return -1, "No permission; private provider details"
+
+        class DeniedSDK(SDK):
+            OpenQuoteContext = Denied
+
+        with self.assertRaises(DataUnavailable) as failure:
+            FutuMarketData(DeniedSDK).expirations("AAPL")
+        self.assertEqual(failure.exception.code, "OPEND_PERMISSION_DENIED")
+        self.assertNotIn("private provider details", str(failure.exception))
+
+    def test_other_expiration_error_does_not_imply_missing_permissions(self):
+        class Failed(Context):
+            def get_option_expiration_date(self, code):
+                return -1, "request timed out"
+
+        class FailedSDK(SDK):
+            OpenQuoteContext = Failed
+
+        with self.assertRaises(DataUnavailable) as failure:
+            FutuMarketData(FailedSDK).expirations("AAPL")
+        self.assertEqual(failure.exception.code, "OPEND_EXPIRATIONS_UNAVAILABLE")
+        self.assertNotIn("permission", str(failure.exception).lower())
+
     @patch.dict(sys.modules, {"futu": None})
     def test_connection_status_missing_sdk(self):
         self.assertEqual(connection_status()["code"], "OPEND_SDK_MISSING")
