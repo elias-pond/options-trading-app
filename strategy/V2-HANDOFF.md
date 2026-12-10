@@ -14,15 +14,17 @@ python -m pip install -r requirements-v2.txt -r requirements-futu.txt
 python -m strategy.workbench
 ```
 
-Open http://127.0.0.1:8766/. Use the account inputs for settled cash and
-unencumbered shares. When OpenD is available, load the provider's listed dates
+Open http://127.0.0.1:8766/ and select **Check OpenD connection** to see
+whether the SDK, local listener, or quote-server sign-in needs attention.
+Use the account inputs for settled cash and unencumbered shares.
+When OpenD is available, load the provider's listed dates
 and select a put or covered call. The existing v1 app remains accessible
 through `python scanner.py`.
 
 | Area | Current implementation |
 | --- | --- |
 | Local UI | `strategy/workbench.html` and `strategy/workbench.py`. Listed dates, live coverage errors, result metrics, and rejection reasons. |
-| Engine | `engine.scan` accepts an injected provider and UTC valuation cutoff. It checks session, coverage, per-contract quotes and deliverable evidence before invoking the existing SVI/HAR-RV and physical-distribution models. |
+| Engine | `engine.scan` accepts an injected provider and UTC valuation cutoff. The workbench supplies a clock to establish the cutoff after live quote acquisition. The engine checks session, coverage, per-contract quotes and deliverable evidence before invoking the existing SVI/HAR-RV and physical-distribution models. |
 | Futu/OpenD | `data/futu.py` reads listed expirations. It can show the v1 diagnostic for the selected side and expiry. Its `chain` currently returns an explicit unavailable error, so the production Futu path does not rank contracts. |
 | Backtesting | `backtest.walk_forward` produces deterministic, purged chronological folds. A historical fill simulator and an out-of-sample model evaluation are still needed. |
 
@@ -42,9 +44,9 @@ through `python scanner.py`.
    point-in-time price history and calendar inputs with provenance. Retain an
    explicit coverage error for any unavailable live scan.
 
-Use the existing model as the benchmark. Before relying on model outputs, add
-tests for full put and covered-call scoring on a deterministic fixture with
-SciPy and the exchange calendar installed. The current model logic uses
+Use the existing model as the benchmark. Run `test_engine_models.py` with
+SciPy and the exchange calendar installed to verify the deterministic put and
+covered-call fixture. The current model logic uses
 completed daily bars and zero rate and carry by default. Covered-call results
 show incremental option risk and the stock-plus-call loss at a zero stock
 price. Whole-position scenario risk still needs validation. For the custom
@@ -55,7 +57,7 @@ fills, assignment and fees. Do not claim returns from synthetic fixtures.
 ## Verification at handoff
 
 ```sh
-python -m unittest test_engine data.test_futu strategy.test_workbench backtest.test_walk_forward -v
+python -m unittest test_engine test_engine_models data.test_futu strategy.test_workbench backtest.test_walk_forward -v
 python -m unittest discover -s . -p "test_*.py"
 ```
 

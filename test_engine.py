@@ -42,6 +42,22 @@ class EngineTests(unittest.TestCase):
         result = self.run_scan()
         self.assertEqual((result.status, result.error_code), ("error", "LIVE_DATA_UNAVAILABLE"))
 
+    def test_post_acquisition_clock_controls_freshness(self):
+        later = ASOF + timedelta(seconds=3)
+        self.chain.asof = later
+        self.option.quote_asof = later
+        with patch("engine._xnys_calendar", return_value=None):
+            fixed = self.run_scan()
+            live = self.run_scan(clock=lambda: later)
+        self.assertEqual(fixed.error_code, "LIVE_COVERAGE_UNVERIFIED_OR_STALE")
+        self.assertEqual(live.error_code, "MARKET_SESSION_UNVERIFIED")
+        self.assertEqual(live.asof, later)
+
+    def test_invalid_individual_quote_is_rejected(self):
+        self.option.bid = None
+        result = self.run_scan()
+        self.assertIn("INVALID_QUOTE", result.rejected[0]["rejections"])
+
     def test_delayed_chain_is_never_ranked(self):
         self.chain.delay_minutes = 15
         result = self.run_scan()
@@ -80,6 +96,16 @@ class EngineTests(unittest.TestCase):
         self.chain.puts, self.chain.calls = (), (self.option,)
         result = self.run_scan(kind="C", shares=100)
         self.assertEqual(result.rejected[0]["rejections"], ("DELIVERABLE_UNVERIFIED",))
+
+    def test_duplicate_same_side_strikes_keep_both_rejection_identities(self):
+        duplicate = SimpleNamespace(**{**vars(self.option), "contract_symbol": "DUPLICATE"})
+        self.chain.puts = (self.option, duplicate)
+
+        result = self.run_scan()
+
+        self.assertEqual(result.error_code, "LIVE_CONTRACT_COVERAGE_UNAVAILABLE")
+        self.assertEqual([row["contract_symbol"] for row in result.rejected], ["TEST-P", "DUPLICATE"])
+        self.assertTrue(all(row["rejections"] == ("DUPLICATE_CONTRACT_STRIKE",) for row in result.rejected))
 
 
 if __name__ == "__main__":

@@ -1,6 +1,8 @@
 """Deterministic, read-only orchestration for one listed expiration."""
 from __future__ import annotations
 
+from collections import Counter
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, replace
 from datetime import date, datetime, timezone
 import math
@@ -58,7 +60,7 @@ def _quote_rejections(quote, symbol: str, expiry: date, asof: datetime, side: st
         reasons.append("BID_SIZE_UNAVAILABLE")
     if getattr(quote, "standard_deliverable", None) is not True:
         reasons.append("DELIVERABLE_UNVERIFIED")
-    if (not all(math.isfinite(x) for x in (quote.strike, quote.bid, quote.ask))
+    if (not all(type(x) in (int, float) and math.isfinite(x) for x in (quote.strike, quote.bid, quote.ask))
             or not (quote.strike > 0 and quote.ask >= quote.bid >= 0)):
         reasons.append("INVALID_QUOTE")
     return tuple(reasons)
@@ -75,8 +77,9 @@ def _row(quote, reasons: tuple[str, ...]) -> dict:
 
 def scan(data, *, symbol: str, expiry: date, kind: str, nav: float, cash: float,
          shares: float = 0.0, asof: datetime, rate: float = 0.0,
-         carry: float = 0.0, limits=None) -> ScanResult:
-    """Rank live contracts as of a fixed time, rejecting unverified quotes."""
+         carry: float = 0.0, limits=None,
+         clock: Callable[[], datetime] | None = None) -> ScanResult:
+    """Rank verified quotes at fixed asof or call clock after live acquisition."""
     symbol = symbol.strip().upper()
     kind = kind.upper()
     if not isinstance(asof, datetime) or asof.utcoffset() is None:
@@ -101,9 +104,20 @@ def scan(data, *, symbol: str, expiry: date, kind: str, nav: float, cash: float,
         message = getattr(exc, "public_message", None)
         return fail("LIVE_DATA_UNAVAILABLE", message or "Verified live coverage is unavailable for this scan.")
 
+    if clock is not None:
+        cutoff = clock()
+        if not isinstance(cutoff, datetime) or cutoff.utcoffset() is None:
+            raise ValueError("clock must return a timezone-aware datetime")
+        asof = cutoff.astimezone(timezone.utc)
+        result = replace(result, asof=asof)
     result = replace(result, source=chain.source, warnings=tuple(chain.warnings))
     tagged = [(q, _quote_rejections(q, symbol, expiry, asof, side), side)
               for side, quotes in (("C", chain.calls), ("P", chain.puts)) for q in quotes]
+    counts = Counter((side, q.strike) for q, reasons, side in tagged if not reasons)
+    tagged = [
+        (q, ("DUPLICATE_CONTRACT_STRIKE",) if not reasons and counts[side, q.strike] > 1 else reasons, side)
+        for q, reasons, side in tagged
+    ]
     if (getattr(chain, "live_verified", None) is not True or chain.delay_minutes != 0
             or chain.symbol != symbol or chain.expiry != expiry
             or not _fresh(chain.asof, asof)):
@@ -129,8 +143,6 @@ def scan(data, *, symbol: str, expiry: date, kind: str, nav: float, cash: float,
         code = "OUTSIDE_REGULAR_SESSION"
         result = replace(result, rejected=(*rejected, *(_row(q, (code,)) for q in selected)))
         return fail(code, "Verified scanning runs during the regular trading session.")
-
-
     try:
         from quant.pricing import ET, years_to_expiry
         from quant.rv import forecast_volatility
@@ -178,38 +190,48 @@ def scan(data, *, symbol: str, expiry: date, kind: str, nav: float, cash: float,
         return fail(code, "The model could not fit the verified quotes or obtain required inputs.")
 
     evaluated = []
+    model_errors = []
     quote_by_strike = {}
     for q in selected:
         quote_by_strike[q.strike] = q
-        report = analyze(symbol, spot=chain.spot, expiry=expiry, today=today, side=kind,
-                         strike=q.strike, fundamentals=fundamentals, daily=daily, chain=chain)
-        candidate = evaluate_candidate(
-            symbol=symbol, expiry=expiry, kind=kind, strike=q.strike, bid=q.bid, ask=q.ask,
-            bid_size=q.bid_size, open_interest=q.open_interest, surface=surface,
-            distribution=distribution, secondary_distribution=None, spot=chain.spot,
-            rate=rate, carry=carry, nav=nav, cash=cash, limits=limits,
-            held_symbol=symbol if kind == "C" else None, qualitative=report, shares_held=shares,
-        )
-        reasons = list(candidate.rejections)
-        earnings = getattr(fundamentals, "next_earnings", None)
-        if limits.block_earnings_in_window and (not isinstance(earnings, datetime)
-                or earnings.utcoffset() is None or earnings.astimezone(ET).date() < today
-                or getattr(fundamentals, "earnings_is_estimate", None) is not False):
-            reasons.append("EARNINGS_STATUS_UNVERIFIED")
-        dividend = getattr(fundamentals, "ex_dividend", None)
-        if (kind == "C" and limits.block_ex_dividend_calls
-                and (type(dividend) is not date or dividend < today)
-                and getattr(fundamentals, "dividend_rate", None) != 0):
-            reasons.append("EX_DIVIDEND_STATUS_UNVERIFIED")
-        disagreement = distribution_disagreement(
-            market, historical, kind=kind, strike=q.strike, credit=candidate.credit_net / 100.0,
-        )
-        if (disagreement["edge_spread_pct_of_mean"] > limits.max_model_disagreement
-                and disagreement["edge_mean"] > 0):
-            reasons.append("MODELS_DISAGREE_TOO_MUCH")
-        if not math.isfinite(candidate.score):
-            reasons.append("MODEL_SCORE_UNAVAILABLE")
-        evaluated.append(replace(candidate, disagreement=disagreement, rejections=tuple(reasons)))
+        try:
+            report = analyze(symbol, spot=chain.spot, expiry=expiry, today=today, side=kind,
+                             strike=q.strike, fundamentals=fundamentals, daily=daily, chain=chain)
+            candidate = evaluate_candidate(
+                symbol=symbol, expiry=expiry, kind=kind, strike=q.strike, bid=q.bid, ask=q.ask,
+                bid_size=q.bid_size, open_interest=q.open_interest, surface=surface,
+                distribution=distribution, secondary_distribution=None, spot=chain.spot,
+                rate=rate, carry=carry, nav=nav, cash=cash, limits=limits,
+                held_symbol=symbol if kind == "C" else None, qualitative=report, shares_held=shares,
+            )
+            reasons = list(candidate.rejections)
+            earnings = getattr(fundamentals, "next_earnings", None)
+            if limits.block_earnings_in_window and (not isinstance(earnings, datetime)
+                    or earnings.utcoffset() is None or earnings.astimezone(ET).date() < today
+                    or getattr(fundamentals, "earnings_is_estimate", None) is not False):
+                reasons.append("EARNINGS_STATUS_UNVERIFIED")
+            dividend = getattr(fundamentals, "ex_dividend", None)
+            if (kind == "C" and limits.block_ex_dividend_calls
+                    and (type(dividend) is not date or dividend < today)
+                    and getattr(fundamentals, "dividend_rate", None) != 0):
+                reasons.append("EX_DIVIDEND_STATUS_UNVERIFIED")
+            disagreement = distribution_disagreement(
+                market, historical, kind=kind, strike=q.strike, credit=candidate.credit_net / 100.0,
+            )
+            if (disagreement["edge_spread_pct_of_mean"] > limits.max_model_disagreement
+                    and disagreement["edge_mean"] > 0):
+                reasons.append("MODELS_DISAGREE_TOO_MUCH")
+            if not math.isfinite(candidate.score):
+                reasons.append("MODEL_SCORE_UNAVAILABLE")
+            evaluated.append(replace(candidate, disagreement=disagreement, rejections=tuple(reasons)))
+        except (ValueError, ArithmeticError):
+            model_errors.append(_row(q, ("CONTRACT_MODEL_ERROR",)))
+
+    result = replace(result, warnings=tuple(dict.fromkeys(
+        (*result.warnings, *forecast.warnings, *surface.warnings, *distribution.warnings)
+    )), rejected=(*rejected, *model_errors))
+    if not evaluated:
+        return fail("CONTRACT_MODELS_UNAVAILABLE", "No contract could be scored by the models.")
 
     def scored_row(candidate) -> dict:
         quote = quote_by_strike[candidate.strike]
@@ -221,6 +243,5 @@ def scan(data, *, symbol: str, expiry: date, kind: str, nav: float, cash: float,
     ranked, excluded = rank_candidates(evaluated)
     return replace(result, status="ok" if ranked else "no_trade",
                    message="" if ranked else "No contract passed every selection rule.",
-                   warnings=(*result.warnings, *forecast.warnings),
                    candidates=tuple(scored_row(c) for c in ranked),
-                   rejected=(*rejected, *(scored_row(c) for c in excluded)))
+                   rejected=(*result.rejected, *(scored_row(c) for c in excluded)))

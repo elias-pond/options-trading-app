@@ -1,9 +1,10 @@
 import unittest
+import sys
 from datetime import date
 from unittest.mock import patch
 
 from data.feeds import DataUnavailable
-from data.futu import FutuMarketData
+from data.futu import FutuMarketData, connection_status
 
 
 class Rows:
@@ -32,6 +33,23 @@ class SDK:
 
 
 class FutuTests(unittest.TestCase):
+    @patch.dict(sys.modules, {"futu": None})
+    def test_connection_status_missing_sdk(self):
+        self.assertEqual(connection_status()["code"], "OPEND_SDK_MISSING")
+
+    @patch("data.futu.socket.create_connection")
+    @patch.dict(sys.modules, {"futu": SDK})
+    def test_connection_status_is_quote_only(self, connect):
+        result = connection_status()
+        self.assertEqual(result["status"], "ok")
+        self.assertIn("unverified", result["message"])
+        connect.assert_called_once_with(("127.0.0.1", 11111), timeout=1)
+
+    @patch("data.futu.socket.create_connection", side_effect=OSError())
+    @patch.dict(sys.modules, {"futu": SDK})
+    def test_connection_status_offline(self, connect):
+        self.assertEqual(connection_status()["code"], "OPEND_UNREACHABLE")
+
     def test_expirations(self):
         self.assertEqual(FutuMarketData(SDK).expirations("aapl"),
                          [date(2026, 12, 11), date(2026, 12, 18)])

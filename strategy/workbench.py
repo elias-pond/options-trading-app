@@ -15,7 +15,7 @@ from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo
 
 from data.feeds import MarketDataError, is_trading_session
-from data.futu import FutuMarketData
+from data.futu import FutuMarketData, connection_status
 
 _HOST = "127.0.0.1"
 _SOURCE = FutuMarketData.source
@@ -78,12 +78,12 @@ def _listed_expirations(expirations: list[date], asof: datetime) -> dict:
     }
 
 
-def _scan(provider, payload: dict, asof: datetime) -> dict:
+def _scan(provider, payload: dict, asof: datetime, *, clock=_now) -> dict:
     # Delaying model imports lets the workbench report provider setup problems
     # independently of whether the numerical dependencies have been installed.
     from engine import scan
 
-    result = scan(provider, asof=asof, **payload).to_dict()
+    result = scan(provider, asof=asof, clock=clock, **payload).to_dict()
     if result["error_code"] == "LIVE_DATA_UNAVAILABLE" and isinstance(provider, FutuMarketData):
         diagnostics = provider.coverage(payload["symbol"], payload["expiry"], payload["kind"])
         result["warnings"] = [*result["warnings"], *diagnostics]
@@ -112,7 +112,8 @@ def _scan_input(payload: object) -> dict:
     return dict(symbol=symbol, expiry=expiry, kind=kind, nav=nav, cash=cash, shares=shares)
 
 
-def create_server(port: int = 8766, *, provider_factory=FutuMarketData, clock=_now, run_scan=_scan):
+def create_server(port: int = 8766, *, provider_factory=FutuMarketData, clock=_now,
+                  run_scan=None, check_connection=connection_status):
     """Create a loopback-only server with injectable data and valuation time."""
     html = _HTML.read_bytes()
 
@@ -157,6 +158,11 @@ def create_server(port: int = 8766, *, provider_factory=FutuMarketData, clock=_n
             if url.path == "/":
                 self._send(HTTPStatus.OK, html, "text/html; charset=utf-8")
                 return
+            if url.path == "/api/connection":
+                result = check_connection()
+                code = HTTPStatus.OK if result["status"] == "ok" else HTTPStatus.SERVICE_UNAVAILABLE
+                self._json(code, result)
+                return
             if url.path != "/api/expirations":
                 self._error(HTTPStatus.NOT_FOUND, "NOT_FOUND", "This workbench route does not exist.")
                 return
@@ -191,7 +197,12 @@ def create_server(port: int = 8766, *, provider_factory=FutuMarketData, clock=_n
                 except (UnicodeError, ValueError, TimeoutError):
                     raise ValueError("Could not read the JSON scan settings.") from None
                 parameters = _scan_input(payload)
-                result = run_scan(provider_factory(), parameters, clock())
+                provider = provider_factory()
+                asof = clock()
+                if run_scan is None:
+                    result = _scan(provider, parameters, asof, clock=clock)
+                else:
+                    result = run_scan(provider, parameters, asof)
                 status = HTTPStatus.SERVICE_UNAVAILABLE if result["status"] == "error" else HTTPStatus.OK
                 self._json(status, result)
             except MarketDataError as exc:

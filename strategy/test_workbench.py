@@ -45,6 +45,24 @@ def read_json(conn, method, route, *, payload=None, headers=None):
 
 
 class WorkbenchTests(unittest.TestCase):
+    def test_connection_reports_open_d_setup_error(self):
+        def unavailable():
+            return {
+                "status": "error", "code": "OPEND_SIGN_IN_REQUIRED",
+                "message": "Sign in privately in the OpenD app.", "source": "OpenD",
+            }
+
+        with fixture_server(check_connection=unavailable) as conn:
+            status, body = read_json(conn, "GET", "/api/connection")
+        self.assertEqual(status, 503)
+        self.assertEqual(body["code"], "OPEND_SIGN_IN_REQUIRED")
+
+    def test_connection_returns_quote_session_state(self):
+        result = {"status": "ok", "message": "Quote rights remain unverified.", "source": "OpenD"}
+        with fixture_server(check_connection=lambda: result) as conn:
+            status, body = read_json(conn, "GET", "/api/connection")
+        self.assertEqual((status, body), (200, result))
+
     def test_serves_workbench_and_defaults_to_a_listed_weekly(self):
         with fixture_server(provider_factory=FixtureProvider, clock=lambda: NOW) as conn:
             conn.request("GET", "/")

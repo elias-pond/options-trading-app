@@ -5,6 +5,43 @@ import socket
 
 from data.feeds import DataUnavailable, MarketDataError
 
+_SOURCE = "Futu / Moomoo OpenD"
+_ADDRESS = ("127.0.0.1", 11111)
+
+
+def connection_status() -> dict:
+    """Check the local quote session without inferring market-data rights."""
+    try:
+        import futu
+    except ImportError:
+        return _connection_error("OPEND_SDK_MISSING", "Futu SDK unavailable. Install requirements-futu.txt.")
+    try:
+        with socket.create_connection(_ADDRESS, timeout=1):
+            pass
+    except OSError:
+        return _connection_error("OPEND_UNREACHABLE", "Start OpenD on this computer at 127.0.0.1:11111.")
+    try:
+        context = futu.OpenQuoteContext(host=_ADDRESS[0], port=_ADDRESS[1])
+        try:
+            result, state = context.get_global_state()
+        finally:
+            context.close()
+    except Exception:
+        return _connection_error("OPEND_QUOTE_SESSION_UNAVAILABLE", "Could not read the OpenD quote session.")
+    if result != futu.RET_OK or not isinstance(state, dict):
+        return _connection_error("OPEND_QUOTE_SESSION_UNAVAILABLE", "Could not read the OpenD quote session.")
+    if state.get("qot_logined") is not True:
+        return _connection_error("OPEND_SIGN_IN_REQUIRED", "Sign in privately in the OpenD app.")
+    return {
+        "status": "ok",
+        "message": "Connected to the OpenD quote server. Live quote rights remain unverified.",
+        "source": _SOURCE,
+    }
+
+
+def _connection_error(code: str, message: str) -> dict:
+    return {"status": "error", "code": code, "message": message, "source": _SOURCE}
+
 
 class FutuUnavailable(DataUnavailable):
     """OpenD setup or qualification failure with a user-facing explanation."""
@@ -21,7 +58,7 @@ class FutuMarketData:
     deliverables can be verified independently.
     """
 
-    source = "Futu / Moomoo OpenD"
+    source = _SOURCE
 
     def __init__(self, sdk=None):
         self._injected_sdk = sdk is not None
@@ -42,9 +79,9 @@ class FutuMarketData:
         context = None
         try:
             if not self._injected_sdk:
-                with socket.create_connection(("127.0.0.1", 11111), timeout=1):
+                with socket.create_connection(_ADDRESS, timeout=1):
                     pass
-            context = self.sdk.OpenQuoteContext(host="127.0.0.1", port=11111)
+            context = self.sdk.OpenQuoteContext(host=_ADDRESS[0], port=_ADDRESS[1])
             status, state = context.get_global_state()
             if status != self.sdk.RET_OK or not isinstance(state, dict) or state.get("qot_logined") is not True:
                 raise FutuUnavailable("OpenD quote server is unavailable or not signed in.")
