@@ -1,12 +1,12 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Wheel Lab</title><style>
+<title>Optionism.ai</title><style>
 :root{color-scheme:dark;font-family:Inter,system-ui,sans-serif;background:#0c0c0c;color:#eee}*{box-sizing:border-box}body{margin:0}header{border-bottom:1px solid #292929;padding:20px 5vw;display:flex;justify-content:space-between;align-items:center}header strong{font-size:19px;letter-spacing:-.05em}header span,.muted{color:#aaa;font-size:13px}main{max-width:1260px;margin:auto;padding:55px 5vw}h1{font-size:clamp(34px,5vw,57px);letter-spacing:-.06em;margin:10px 0}h2{font-size:18px;margin:0 0 20px}p{color:#aaa;line-height:1.6}.eyebrow{font-size:11px;letter-spacing:.17em;color:#aaa;text-transform:uppercase}.layout{display:grid;grid-template-columns:350px 1fr;gap:22px;margin-top:40px}.panel{background:#151515;border:1px solid #2a2a2a;border-radius:12px;padding:24px}.row{display:grid;grid-template-columns:1fr 1fr;gap:12px}label{display:block;font-size:12px;color:#bdbdbd;margin:16px 0 7px}input,select,button{font:inherit}input,select{width:100%;padding:12px;background:#0e0e0e;border:1px solid #393939;color:#fff;border-radius:6px}button{cursor:pointer;border-radius:6px;padding:12px 15px;border:1px solid #555;background:#242424;color:#fff}button.primary{background:#eee;color:#111;border-color:#eee;font-weight:650;width:100%;margin-top:24px}button:disabled{opacity:.45;cursor:wait}button:hover:not(:disabled){filter:brightness(1.2)}.ticker{display:flex;gap:8px}.ticker input{min-width:0}.result{min-height:400px}.status{padding:14px;border:1px solid #505050;background:#222;border-radius:6px;margin:14px 0;color:#eee;line-height:1.5}.hidden{display:none}.card{padding:18px 0;border-top:1px solid #333}.card h3{font-size:17px;margin:0 0 14px}.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}.metrics span{display:block;color:#aaa;font-size:12px;margin-bottom:6px}.metrics strong{font-size:15px}ul{padding-left:18px;color:#bbb;line-height:1.6;overflow-wrap:anywhere}@media(max-width:800px){.layout{grid-template-columns:1fr}.metrics{grid-template-columns:repeat(2,1fr)}main{padding-top:35px}}:focus-visible{outline:2px solid white;outline-offset:2px}
 .connection { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
 .connection .muted { overflow-wrap: anywhere; }
 .sandbox-controls { margin-top: 20px; padding-top: 4px; border-top: 1px solid #333; }
 .sandbox-controls button { margin-top: 10px; }
-</style></head><body><header><strong>WHEEL LAB</strong><span>Options research · Local workspace</span></header><main>
+</style></head><body><header><strong>OPTIONISM.AI</strong><span>Options research · Local workspace</span></header><main>
 <h1>Options scanner</h1><p>Screen cash-secured puts and covered calls for a listed expiration.</p>
 <div class="connection">
   <button type="button" id="check-connection">Check OpenD connection</button>
@@ -24,6 +24,8 @@
   <label for="sandbox-expiry">Example expiration date</label><input id="sandbox-expiry" type="date">
   <button type="button" id="sandbox">Try offline example</button>
   <p class="muted">Uses fictional quotes and sample account values for blank fields.</p>
+  <button type="button" id="indicative">View Alpaca indicative chain</button>
+  <p class="muted">Uses the first ticker and example expiration. Alpaca Basic credentials must be set in the server environment. Quotes are indicative research data.</p>
 </div></section>
 <section class="panel result" aria-live="polite"><h2 id="heading">Scan results</h2><p id="intro">Choose a symbol and expiration to get started.</p><div id="status" class="status hidden" role="status"></div><div id="output"></div></section></div></main>
 <script>
@@ -37,6 +39,31 @@ let loadedSymbol = '';
 const sandboxDate = new Date();
 sandboxDate.setUTCDate(sandboxDate.getUTCDate() + ((5 - sandboxDate.getUTCDay() + 7) % 7 || 7));
 byId('sandbox-expiry').value = sandboxDate.toISOString().slice(0, 10);
+
+byId('indicative').addEventListener('click', async () => {
+  let symbols;
+  try { symbols = validatedSymbols(); }
+  catch (error) { showStatus(error.message); return; }
+  const expiry = byId('sandbox-expiry').value;
+  if (!expiry) { showStatus('Choose an expiration date.'); return; }
+  setScanBusy(true);
+  output.replaceChildren();
+  byId('intro').hidden = true;
+  showStatus('Loading Alpaca indicative data.');
+  try {
+    const data = await request('/api/indicative?symbol=' + encodeURIComponent(symbols[0]) + '&expiry=' + encodeURIComponent(expiry));
+    if (data.status === 'error') { showStatus(data.message); return; }
+    if (!Array.isArray(data.contracts)) throw new Error('The chain response was invalid.');
+    showStatus(data.message);
+    item('p', data.source + ' · ' + data.symbol + ' · ' + data.expiry, output);
+    const list = item('ul', '', output);
+    for (const row of data.contracts) {
+      item('li', row.contract + ' · bid ' + money(row.bid) + ' · ask ' + money(row.ask)
+        + ' · quote time ' + (row.quote_asof || 'unavailable'), list);
+    }
+  } catch (error) { showStatus(error.message); }
+  finally { setScanBusy(false); }
+});
 
 byId('sandbox').addEventListener('click', async () => {
   const kind = byId('kind').value;
@@ -182,7 +209,7 @@ function renderBatch(data, message) {
 }
 
 function setScanBusy(busy) {
-  for (const id of ['load', 'scan', 'sandbox']) byId(id).disabled = busy;
+  for (const id of ['load', 'scan', 'sandbox', 'indicative']) byId(id).disabled = busy;
 }
 
 function currentSymbols() {

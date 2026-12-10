@@ -69,7 +69,7 @@ class WorkbenchTests(unittest.TestCase):
             conn.request("GET", "/")
             response = conn.getresponse()
             self.assertEqual(response.status, 200)
-            self.assertIn(b"Wheel Lab", response.read())
+            self.assertIn(b"Optionism.ai", response.read())
             self.assertEqual(response.getheader("Cache-Control"), "no-store")
             status, body = read_json(conn, "GET", "/api/expirations?symbol=aapl")
         self.assertEqual(status, 200)

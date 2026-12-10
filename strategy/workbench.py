@@ -179,6 +179,25 @@ def create_server(port: int = 8766, *, provider_factory=FutuMarketData, clock=_n
                 code = HTTPStatus.OK if result["status"] == "ok" else HTTPStatus.SERVICE_UNAVAILABLE
                 self._json(code, result)
                 return
+            if url.path == "/api/indicative":
+                from data.alpaca import indicative_chain
+
+                try:
+                    values = parse_qs(url.query, max_num_fields=8)
+                    symbol = _symbol(values.get("symbol", [None])[0])
+                    expiry = date.fromisoformat(values.get("expiry", [""])[0])
+                    result = indicative_chain(symbol, expiry)
+                except MarketDataError as exc:
+                    self._json(HTTPStatus.SERVICE_UNAVAILABLE, {
+                        "status": "error", "source": "Alpaca indicative", "message": str(exc),
+                    })
+                except ValueError:
+                    self._json(HTTPStatus.BAD_REQUEST, {
+                        "status": "error", "source": "Alpaca indicative", "message": "Enter a valid symbol and date.",
+                    })
+                else:
+                    self._json(HTTPStatus.OK, result)
+                return
             if url.path != "/api/expirations":
                 self._error(HTTPStatus.NOT_FOUND, "NOT_FOUND", "This workbench route does not exist.")
                 return
@@ -270,7 +289,7 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=8766, help="Loopback port (default: 8766)")
     args = parser.parse_args()
     with create_server(args.port) as server:
-        print(f"Wheel Lab v2 is listening at http://{_HOST}:{server.server_port}/")
+        print(f"Optionism.ai is listening at http://{_HOST}:{server.server_port}/")
         try:
             server.serve_forever()
         except KeyboardInterrupt:
