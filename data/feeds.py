@@ -193,13 +193,14 @@ class Bars:
     symbol: str
     interval: str  # '1d' or '5m'
     timestamps: tuple[datetime, ...]  # UTC, ascending
-    open: tuple[float, ...]
-    high: tuple[float, ...]
-    low: tuple[float, ...]
+    open: tuple[float | None, ...]
+    high: tuple[float | None, ...]
+    low: tuple[float | None, ...]
     close: tuple[float, ...]
-    volume: tuple[float, ...]
+    volume: tuple[float | None, ...]
     adjusted: bool  # split/dividend adjusted
     source: str
+    warnings: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

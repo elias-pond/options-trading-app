@@ -277,6 +277,28 @@ class TradierRankerTests(unittest.TestCase):
         self.assertEqual(result["results"], [])
         self.assertEqual(result["market_data"][0]["puts"], 1)
 
+    def test_daily_history_preserves_real_closes_and_reports_bad_records(self):
+        original = self.replies.payload
+        sample = {"open": 99.5, "high": 101.2, "low": 98.5, "close": 100, "volume": 10000}
+        rows = [dict(sample, date="2026-12-09"), dict(sample, date="2026-12-08", close=0),
+                dict(sample, date="2026-12-07", high=0, low=None, volume=None), dict(sample, date="2026-12-04"),
+                dict(sample, date="2026-12-04", close=101), dict(sample, date="2026-12-03")]
+
+        def payload(path, params):
+            if path == "/v1/markets/history":
+                return {"history": {"day": rows}}
+            return original(path, params)
+
+        self.replies.payload = payload
+        bars = self.feed.history_range("AAPL", date(2026, 12, 3), date(2026, 12, 8))
+        self.assertEqual(tuple(stamp.day for stamp in bars.timestamps), (3, 7))
+        self.assertEqual(bars.close, (100.0, 100.0))
+        self.assertEqual(bars.high, (101.2, None))
+        self.assertEqual(bars.low, (98.5, None))
+        self.assertEqual(bars.volume, (10000, None))
+        self.assertIn('1 out-of-window', bars.warnings[0])
+        self.assertIn('1 conflicting duplicate', bars.warnings[0])
+
 
 if __name__ == "__main__":
     unittest.main()

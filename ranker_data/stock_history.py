@@ -47,6 +47,7 @@ class HistoryAudit:
             "missing_sessions": self.missing_sessions,
             "status": "INCOMPLETE" if self.missing_sessions else "COVERED",
             "evidence": self.evidence,
+            "warnings": list(self.bars.warnings),
         }
 
 
@@ -173,5 +174,5 @@ def audit_history(feed, symbol, asof, *, stooq_csv=None):
             for day in sessions]
     merged = Bars(symbol, "1d", tuple(datetime.combine(day, datetime.min.time(), UTC) for day in sessions),
                   *[tuple(row[index] for row in rows) for index in range(len(FIELDS))],
-                  adjusted=False, source=f"{primary.source} + Stooq CSV (older prefix)")
+                  adjusted=False, source=f"{primary.source} + Stooq CSV (older prefix)", warnings=primary.warnings)
     return HistoryAudit(merged, start, end, first, last, len(native), 0, evidence)

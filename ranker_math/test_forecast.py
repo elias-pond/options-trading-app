@@ -47,3 +47,23 @@ class ForecastTests(unittest.TestCase):
         intraday = forecast(chain, bars, date(2024, 1, 10), asof)
         assert any('0DTE UNTESTED' in w for w in intraday.warnings)
 
+    def test_daily_model_does_not_compute_returns_across_missing_sessions(self):
+        cal = xcals.get_calendar('XNYS')
+        labels = cal.sessions_in_range('2023-01-03', '2024-01-09')
+        asof = datetime(2024, 1, 10, 16, tzinfo=timezone.utc)
+        chain = Chain('ABC', 100., 100., asof, asof, 'fixture', 'demo', ())
+        prices = tuple(float(100 + np.sin(i / 4)) for i in range(len(labels)))
+
+        def sample(indices):
+            stamps = tuple(cal.session_close(labels[i]).to_pydatetime() for i in indices)
+            closes = tuple(prices[i] for i in indices)
+            return Bars('ABC', '1d', stamps, closes, closes, closes, closes, (None,) * len(closes), False, 'fixture')
+
+        tail = list(range(57, len(labels)))
+        repaired = forecast(chain, sample(list(range(56)) + tail), date(2024, 1, 12), asof)
+        comparison = forecast(chain, sample(tail), date(2024, 1, 12), asof)
+        np.testing.assert_array_equal(repaired.prices, comparison.prices)
+        self.assertTrue(any('contiguous' in warning for warning in repaired.warnings))
+        with self.assertRaisesRegex(ValueError, 'latest completed session'):
+            forecast(chain, sample(tail[:-1]), date(2024, 1, 12), asof)
+

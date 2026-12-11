@@ -85,6 +85,19 @@ def _mid(bid, ask):
     return (bid + ask) / 2 if bid is not None and ask is not None and 0 < bid <= ask else None
 
 
+def _daily_prices(row):
+    opening, high, low, close = (_number(row.get(field)) for field in ("open", "high", "low", "close"))
+    if close is None or close <= 0:
+        return None
+    opening = opening if opening is not None and opening > 0 else None
+    observed = (opening, close) if opening is not None else (close,)
+    if high is None or high < max(observed):
+        high = None
+    if low is None or not 0 < low <= min(observed):
+        low = None
+    return opening, high, low, close, _integer(row.get("volume"))
+
+
 def _retry_seconds(headers, now):
     if headers is None:
         return 0.0
@@ -386,24 +399,34 @@ class TradierFeed:
         environment = self.credentials()
         data = self._request(environment, "history", {"symbol": symbol.replace(".", "/"),
             "interval": "daily", "start": start.isoformat(), "end": end.isoformat()})
-        parsed = []
+        rows_by_day = {}
+        conflicts = set()
+        outside = invalid = 0
         for row in _rows(data.get("history"), "day"):
-            if not isinstance(row, dict):
-                raise FeedUnavailable("Tradier returned invalid daily history.")
-            day = _as_date(row.get("date"))
-            prices = [_number(row.get(field)) for field in ("open", "high", "low", "close")]
-            volume = _integer(row.get("volume"))
-            if (day is None or not start <= day <= end
-                    or any(value is None or value <= 0 for value in prices)
-                    or prices[1] < max(prices[0], prices[2], prices[3])
-                    or prices[2] > min(prices[0], prices[3])):
-                raise FeedUnavailable("Tradier returned incomplete or inconsistent daily history.")
-            timestamp = datetime.combine(day, time(16), ET).astimezone(UTC)
-            parsed.append((timestamp, *prices, volume))
-        parsed.sort(key=lambda row: row[0])
-        if not parsed or len({row[0] for row in parsed}) != len(parsed):
-            raise FeedUnavailable("Tradier daily history is empty or contains duplicate dates.")
-        return Bars(symbol, "1d", *(tuple(column) for column in zip(*parsed)), False, f"Tradier {environment}")
+            day = _as_date(row.get("date")) if isinstance(row, dict) else None
+            if day is not None and not start <= day <= end:
+                outside += 1
+                continue
+            prices = _daily_prices(row) if day is not None else None
+            if prices is None:
+                invalid += 1
+                continue
+            if day in rows_by_day and rows_by_day[day] != prices:
+                conflicts.add(day)
+            rows_by_day[day] = prices
+        ordered = [(datetime.combine(day, time(16), ET).astimezone(UTC), *prices)
+                   for day, prices in sorted(rows_by_day.items()) if day not in conflicts]
+        if not ordered:
+            raise FeedUnavailable("Tradier returned no usable daily closing prices for the requested window.")
+        warnings = []
+        if outside or invalid or conflicts:
+            warnings.append(f"Tradier excluded {outside} out-of-window records, {invalid} invalid closes "
+                            f"or dates, and {len(conflicts)} conflicting duplicate dates.")
+        partial = sum(None in row[1:4] for row in ordered)
+        if partial:
+            warnings.append(f"Tradier returned {partial} valid closes with incomplete open, high or low prices.")
+        return Bars(symbol, "1d", *(tuple(column) for column in zip(*ordered)), False, f"Tradier {environment}",
+                    warnings=tuple(warnings))
 
     def history(self, symbol, asof):
         if not isinstance(asof, datetime) or asof.utcoffset() is None:
