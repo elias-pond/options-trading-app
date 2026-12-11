@@ -1,6 +1,6 @@
 """One-contract research results on a shared physical terminal distribution."""
 from collections import Counter
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 import json
 import math
 from pathlib import Path
@@ -42,14 +42,24 @@ def _number(value, name, *, allow_zero=False):
 def _market_ready(chain, asof, demo):
     if chain.status != ("demo" if demo else "verified"):
         return False
-    return _positive(chain.spot) and _timestamp_is_fresh(chain.stock_quote_time, asof)
+    if not _positive(chain.spot) or not _timestamp_is_fresh(chain.stock_quote_time, asof):
+        return False
+    return demo or all(_timestamp_is_fresh(side, asof) for side in (chain.stock_bid_time, chain.stock_ask_time))
 
 
-def _quote_issue(contract, asof, *, delta=True):
+def _regular_hours(asof):
+    local = asof.astimezone(ET)
+    return local.weekday() < 5 and time(9, 30) <= local.time() < time(16)
+
+
+def _quote_issue(contract, asof, *, delta=True, require_side_times=False):
     if contract.standard is not True:
         return "Standard deliverable unverified"
     if not _timestamp_is_fresh(contract.quote_time, asof):
         return "Stale or missing option quote time"
+    if require_side_times or contract.bid_time is not None or contract.ask_time is not None:
+        if not all(_timestamp_is_fresh(side, asof) for side in (contract.bid_time, contract.ask_time)):
+            return "Stale or missing option quote time"
     if not _positive(contract.bid) or not _positive(contract.bid_size):
         return "No displayed bid"
     if not _positive(contract.ask) or not _positive(contract.ask_size) or contract.ask < contract.bid:
@@ -124,6 +134,8 @@ def evaluate(chain: Chain, contract: Contract, strategy: str, distribution, asof
         "breakeven": breakeven, "itm_probability": distribution.breach_probability(contract.kind, contract.strike),
         "expected_profit": risk.expected_pnl, "cvar95": risk.cvar_95, "worst_loss": worst,
         "quote_time": contract.quote_time.isoformat(), "warnings": warnings, "source": contract.source,
+        "bid_time": contract.bid_time.isoformat() if contract.bid_time else None,
+        "ask_time": contract.ask_time.isoformat() if contract.ask_time else None,
         "capital": capital, "opening_fees": fees, "premium_yield_per_day": premium / capital / days,
         "model": distribution.method,
     }
@@ -185,9 +197,10 @@ def scan(feed, request, *, clock=lambda: datetime.now(timezone.utc), forecast=_f
     if not isinstance(shares, dict) or any(type(value) is not int or value < 0 for value in shares.values()):
         raise ValueError("Owned shares must be a whole nonnegative number per ticker.")
 
-    rows, messages = [], []
+    rows, messages, coverage = [], [], []
+    stock_times = {}
     rejections = Counter()
-    usable = 0
+    usable = set()
     for symbol in symbols:
         if strategy == "owned" and shares.get(symbol, 0) < 100:
             rejections["Fewer than 100 owned shares"] += 1
@@ -198,12 +211,22 @@ def scan(feed, request, *, clock=lambda: datetime.now(timezone.utc), forecast=_f
             end = today + timedelta(days=horizon)
             chain = feed.fetch(symbol, today, end)
             asof = clock()
-            if not _market_ready(chain, asof, demo):
-                raise FeedUnavailable(f"{chain.status.capitalize()} feed or stale underlying quote. " + " ".join(chain.warnings))
+            ready = _market_ready(chain, asof, demo)
+            quote_state = chain.status if chain.status != "verified" or ready else "unverified"
+            coverage.append({"symbol": symbol, "state": quote_state,
+                             "calls": sum(contract.kind == "C" for contract in chain.contracts),
+                             "puts": sum(contract.kind == "P" for contract in chain.contracts),
+                             "source": chain.source})
+            if not ready:
+                detail = {"delayed": "DELAYED feed. Live rankings are unavailable.",
+                          "closed": "Market closed. Live rankings are UNVERIFIED."}
+                raise FeedUnavailable(detail.get(quote_state, "UNVERIFIED feed or stale underlying quote.")
+                                      + " " + " ".join(chain.warnings))
+            stock_times[symbol] = (chain.stock_bid_time, chain.stock_ask_time)
             if strategy == "buy-write" and not _positive(chain.stock_ask):
                 raise FeedUnavailable("A current stock ask is needed for a buy-write.")
             if not chain.contracts:
-                usable += 1
+                usable.add(symbol)
                 messages.append(f"{symbol}: no contracts returned within the requested window.")
                 continue
             bars = feed.history(symbol, asof)
@@ -211,13 +234,13 @@ def scan(feed, request, *, clock=lambda: datetime.now(timezone.utc), forecast=_f
             messages.append(f"{symbol}: {exc}")
             continue
 
-        usable += 1
+        usable.add(symbol)
         distributions = {}
         diagnostics = {}
         for contract in chain.contracts:
             if contract.kind != ("P" if strategy == "put" else "C") or not today <= contract.expiry <= end:
                 continue
-            issue = _quote_issue(contract, asof)
+            issue = _quote_issue(contract, asof, require_side_times=not demo)
             if not _positive(contract.strike):
                 issue = "Invalid strike"
             elif max_strike is not None and contract.strike > max_strike:
@@ -247,11 +270,38 @@ def scan(feed, request, *, clock=lambda: datetime.now(timezone.utc), forecast=_f
                 rejections["No positive expected profit after costs"] += 1
             rows.append(row)
 
+    if not demo and stock_times:
+        finished = clock()
+        in_session = _regular_hours(finished)
+        current = {symbol for symbol, sides in stock_times.items()
+                   if in_session and all(_timestamp_is_fresh(stamp, finished) for stamp in sides)}
+        for entry in coverage:
+            if entry["state"] == "verified" and entry["symbol"] not in current:
+                entry["state"] = "unverified" if in_session else "closed"
+                messages.append(f"{entry['symbol']}: market closed or stock quote aged out while the scan ran.")
+        still_current = [row for row in rows if row["symbol"] in current
+                         and all(_timestamp_is_fresh(datetime.fromisoformat(row[side]), finished)
+                                 for side in ("bid_time", "ask_time"))]
+        if len(still_current) < len(rows):
+            rejections["Market closed or quote aged out during scan"] += len(rows) - len(still_current)
+        rows = still_current
+        usable.intersection_update(current)
+
     ranked = rank(rows)
     cannot_model = not rows and rejections["Distribution unavailable"] > 0
+    quote_status = "demo" if demo else "unverified"
+    if not demo:
+        states = {entry["state"] for entry in coverage}
+        if "delayed" in states:
+            quote_status = "delayed"
+        elif states == {"closed"}:
+            quote_status = "closed"
+        elif states == {"verified"} and len(coverage) == len(symbols):
+            quote_status = "verified"
     return {"status": "ok" if usable and not cannot_model else "unavailable", "results": ranked[:5],
             "rejections": dict(rejections), "messages": messages, "status_label": UNTESTED,
-            "total_eligible": len(ranked), "demo": demo, "premium_goal": CONFIG["premium_yield_goal"]}
+            "total_eligible": len(ranked), "demo": demo, "premium_goal": CONFIG["premium_yield_goal"],
+            "quote_status": quote_status, "market_data": coverage}
 
 
 def review_position(feed, request, *, clock=lambda: datetime.now(timezone.utc), forecast=_forecast):
@@ -271,10 +321,11 @@ def review_position(feed, request, *, clock=lambda: datetime.now(timezone.utc), 
     chain = feed.fetch(symbol, expiry, expiry)
     asof = clock()
     if not _market_ready(chain, asof, demo):
-        raise FeedUnavailable("Current quotes are unavailable for this position.")
+        state = {"delayed": "DELAYED feed", "closed": "Market closed"}.get(chain.status, "UNVERIFIED feed")
+        raise FeedUnavailable(f"{state}. Current quotes are unavailable for this position.")
     kind = "P" if strategy == "put" else "C"
     current = next((c for c in chain.contracts if c.kind == kind and c.expiry == expiry and c.strike == strike), None)
-    if current is None or _quote_issue(current, asof, delta=False):
+    if current is None or _quote_issue(current, asof, delta=False, require_side_times=not demo):
         raise FeedUnavailable("A current, liquid two-sided quote is required for this position.")
     distribution = forecast(chain, feed.history(symbol, asof), expiry, asof)
     close_cost = current.ask * 100 + option_fee(current.ask, sell=False, asof=today)
@@ -291,7 +342,7 @@ def review_position(feed, request, *, clock=lambda: datetime.now(timezone.utc), 
     replacements = []
     for other in chain.contracts:
         if (other.code == current.code or other.expiry != expiry or other.kind != kind
-                or _quote_issue(other, asof) or (kind == "P" and other.strike > strike)):
+                or _quote_issue(other, asof, require_side_times=not demo) or (kind == "P" and other.strike > strike)):
             continue
         row = evaluate(chain, other, "put" if kind == "P" else "owned", distribution, asof)
         if row["expected_profit"] > max(0.0, hold_vs_close) and row["cvar95"] + close_cost < held_risk.cvar_95:
@@ -301,6 +352,13 @@ def review_position(feed, request, *, clock=lambda: datetime.now(timezone.utc), 
         action = "Roll"
         detail += (f" A same-expiration move to strike ${best['strike']:.2f} improves modelled expected P&L "
                    "after the close cost and lowers tail loss on the shared horizon.")
+    if not demo:
+        finished = clock()
+        if (not _regular_hours(finished) or not _market_ready(chain, finished, False)
+                or _quote_issue(current, finished, delta=False, require_side_times=True)
+                or (replacements and not all(_timestamp_is_fresh(datetime.fromisoformat(best[side]), finished)
+                                             for side in ("bid_time", "ask_time")))):
+            raise FeedUnavailable("Quotes aged out or the market closed during the review. Rankings are UNVERIFIED.")
     return {"action": action, "explanation": detail, "premium": premium,
             "net_close": premium - initial_fee - close_cost, "hold_vs_close_delta": hold_vs_close,
             "source": current.source, "quote_time": current.quote_time.isoformat(),

@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 from data.feeds import DataUnavailable
-from data.futu import FutuUnavailable
+from data.tradier import TradierUnavailable
 from strategy.workbench import create_server
 
 NOW = datetime(2026, 12, 10, 15, tzinfo=timezone.utc)
@@ -128,7 +128,7 @@ class WorkbenchTests(unittest.TestCase):
             self.assertEqual(settings["expiry"], FRIDAY)
             self.assertEqual(settings["cash"], 6000)
             if settings["symbol"] == "AAPL":
-                raise FutuUnavailable("Options permission required.", code="OPEND_PERMISSION_DENIED")
+                raise TradierUnavailable("Options permission required.", code="TRADIER_AUTH_FAILED")
             return {"status": "no_trade", "rejected": []}
 
         payload = {"symbols": ["aapl", "MSFT"], "expiry": FRIDAY.isoformat(), "kind": "P",
@@ -137,7 +137,7 @@ class WorkbenchTests(unittest.TestCase):
             status, body = read_json(conn, "POST", "/api/scans", payload=payload)
             self.assertEqual((status, body["status"]), (200, "partial"))
             self.assertEqual([row["symbol"] for row in body["results"]], ["AAPL", "MSFT"])
-            self.assertEqual(body["results"][0]["error_code"], "OPEND_PERMISSION_DENIED")
+            self.assertEqual(body["results"][0]["error_code"], "TRADIER_AUTH_FAILED")
             self.assertEqual(body["results"][1]["status"], "no_trade")
 
             status, _ = read_json(conn, "POST", "/api/scans", payload={**payload, "kind": "C"})
@@ -160,7 +160,7 @@ class WorkbenchTests(unittest.TestCase):
     def test_prototype_routes_preserve_input_and_partial_failures(self):
         def run_prototype(provider, settings, asof):
             if settings["symbol"] == "MSFT":
-                raise FutuUnavailable("Data unavailable.", code="DATA_UNAVAILABLE")
+                raise TradierUnavailable("Data unavailable.", code="DATA_UNAVAILABLE")
             return {"status": "research", "mode": "research", "contracts": [],
                     "symbol": settings["symbol"], "expiry": settings["expiry"].isoformat()}
 

@@ -15,7 +15,7 @@ th { color: #bbb; font-weight: 500; }
 td:first-child { white-space: normal; overflow-wrap: anywhere; }
 .table-note { font-size: 13px; }
 </style></head><body><header><strong>OPTIONISM.AI</strong><span>Options research · Local workspace</span></header><main>
-<h1>Options scanner</h1><p>Explore cash-secured puts and covered calls for a listed expiration.</p>
+<h1>Options scanner</h1><p>Explore cash-secured puts and covered calls for a listed expiration. Open the current Tradier ranker with Start-Ranker.cmd.</p>
 <div class="connection">
   <button type="button" id="check-connection">Check Tradier connection</button>
   <span id="connection-status" class="muted" role="status">Tradier status unchecked.</span>
@@ -34,8 +34,6 @@ td:first-child { white-space: normal; overflow-wrap: anywhere; }
   <label for="sandbox-expiry">Example expiration date</label><input id="sandbox-expiry" type="date">
   <button type="button" id="sandbox">Try offline example</button>
   <p class="muted">Uses fictional quotes and sample account values for blank fields.</p>
-  <button type="button" id="indicative">View Alpaca indicative chain</button>
-  <p class="muted">Uses the first ticker and example expiration. Alpaca Basic credentials must be set in the server environment. Quotes are indicative research data.</p>
 </div></section>
 <section class="panel result" aria-live="polite"><h2 id="heading">Scan results</h2><p id="intro">Choose a symbol and expiration to get started.</p><div id="status" class="status hidden" role="status"></div><div id="output"></div></section></div></main>
 <script>
@@ -49,31 +47,6 @@ let loadedSymbol = '';
 const sandboxDate = new Date();
 sandboxDate.setUTCDate(sandboxDate.getUTCDate() + ((5 - sandboxDate.getUTCDay() + 7) % 7 || 7));
 byId('sandbox-expiry').value = sandboxDate.toISOString().slice(0, 10);
-
-byId('indicative').addEventListener('click', async () => {
-  let symbols;
-  try { symbols = validatedSymbols(); }
-  catch (error) { showStatus(error.message); return; }
-  const expiry = byId('sandbox-expiry').value;
-  if (!expiry) { showStatus('Choose an expiration date.'); return; }
-  setScanBusy(true);
-  output.replaceChildren();
-  byId('intro').hidden = true;
-  showStatus('Loading Alpaca indicative data.');
-  try {
-    const data = await request('/api/indicative?symbol=' + encodeURIComponent(symbols[0]) + '&expiry=' + encodeURIComponent(expiry));
-    if (data.status === 'error') { showStatus(data.message); return; }
-    if (!Array.isArray(data.contracts)) throw new Error('The chain response was invalid.');
-    showStatus(data.message);
-    item('p', data.source + ' · ' + data.symbol + ' · ' + data.expiry, output);
-    const list = item('ul', '', output);
-    for (const row of data.contracts) {
-      item('li', row.contract + ' · bid ' + money(row.bid) + ' · ask ' + money(row.ask)
-        + ' · quote time ' + (row.quote_asof || 'unavailable'), list);
-    }
-  } catch (error) { showStatus(error.message); }
-  finally { setScanBusy(false); }
-});
 
 byId('sandbox').addEventListener('click', async () => {
   const kind = byId('kind').value;
@@ -334,7 +307,7 @@ function renderPrototypeBatch(data) {
 }
 
 function setScanBusy(busy) {
-  for (const id of ['load', 'scan', 'rank', 'sandbox', 'indicative']) byId(id).disabled = busy;
+  for (const id of ['load', 'scan', 'rank', 'sandbox']) byId(id).disabled = busy;
 }
 
 function currentSymbols() {

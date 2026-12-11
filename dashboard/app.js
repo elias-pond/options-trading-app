@@ -6,6 +6,15 @@ const money = value => value == null ? '—' : '$' + number(value);
 const pct = value => value == null ? '—' : number(Number(value)*100) + '%';
 const metric = (label, value) => `<div class="metric"><span>${esc(label)}</span><strong>${esc(value)}</strong></div>`;
 const messages = data => (data.messages || []).map(m => `<div class="message">${esc(m)}</div>`).join('');
+const quoteLabel = {demo:'DEMO · UNTESTED', verified:'CURRENT QUOTES · MODEL UNTESTED',
+  delayed:'DELAYED · UNVERIFIED', closed:'MARKET CLOSED · UNVERIFIED', unverified:'UNVERIFIED'};
+function coverage(data) {
+  if (data.demo || !data.market_data?.length) return '';
+  const counts = data.market_data.map(row =>
+    `<li>${esc(row.symbol)} · ${esc(row.calls)} calls · ${esc(row.puts)} puts</li>`).join('');
+  const source = data.environment === 'sandbox' ? 'Tradier sandbox · delayed' : 'Tradier production';
+  return `<details class="message"><summary>${source} chain coverage</summary><ul>${counts}</ul></details>`;
+}
 const strategies = {put:'Cash-secured put',owned:'Covered call', 'buy-write':'Buy-write'};
 document.querySelectorAll('.tab').forEach(button => button.addEventListener('click', () => {
   document.querySelectorAll('.tab').forEach(tab => { const selected = tab === button; tab.classList.toggle('active', selected); tab.setAttribute('aria-selected', String(selected)); });
@@ -47,7 +56,8 @@ function resultCard(r) {
     </div>
     <p class="detail">${esc(r.why)}</p>
     <p class="warnings">${(r.warnings || []).map(esc).join(' · ')}</p>
-    <div class="detail">${esc(r.source)} · ${esc(r.model)} · Quote time ${esc(r.quote_time)}</div>
+    <div class="detail">${esc(r.source)} · ${esc(r.model)} · ${r.bid_time && r.ask_time
+      ? `Bid ${esc(r.bid_time)} · Ask ${esc(r.ask_time)}` : `Quote time ${esc(r.quote_time)}`}</div>
   </article>`;
 }
 $('scan-form').addEventListener('submit', async event => {
@@ -58,15 +68,15 @@ $('scan-form').addEventListener('submit', async event => {
     if (payload.strategy === 'owned') { payload.shares=parseShares($('shares').value); if (!Object.keys(payload.shares).length) throw new Error('Enter available shares for owned-share covered calls.'); }
     button.disabled=true; status.textContent='SCANNING'; output.innerHTML='<div class="message">Running research scan…</div>';
     const data = await post('/api/scan', payload);
-    status.textContent = data.status === 'ok' ? (data.demo ? 'DEMO · UNTESTED' : 'UNTESTED') : 'DATA UNAVAILABLE';
+    status.textContent = quoteLabel[data.quote_status] || 'UNVERIFIED';
     status.title = data.status_label || '';
     const results=Array.isArray(data.results) ? data.results : [];
     const rejection=Object.entries(data.rejections || {}).map(([reason,count]) => `${esc(reason)}: ${esc(count)}`).join(' · ');
     const empty = data.status === 'ok' ? 'Nothing worth selling' : 'Quote or model coverage unavailable';
-    output.innerHTML = messages(data)
+    output.innerHTML = coverage(data) + messages(data)
       + (results.length ? results.map(resultCard).join('') : `<div class="empty"><h3>${empty}</h3></div>`)
       + (rejection ? `<div class="message"><strong>Rejections</strong><br>${rejection}</div>` : '');
-  } catch(error) { status.textContent='UNAVAILABLE'; output.innerHTML=`<div class="message">${esc(error.message)}</div>`; } finally { button.disabled=false; }
+  } catch(error) { status.textContent='UNVERIFIED'; output.innerHTML=`<div class="message">${esc(error.message)}</div>`; } finally { button.disabled=false; }
 });
 $('position-form').addEventListener('submit', async event => {
   event.preventDefault(); const output=$('position-output'), status=$('position-status'), button=event.submitter;

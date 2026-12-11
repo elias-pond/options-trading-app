@@ -15,7 +15,6 @@ from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo
 
 from data.feeds import MarketDataError, is_trading_session
-from data.futu import FutuMarketData
 from data.tradier import TradierMarketData, connection_status
 
 _HOST = "127.0.0.1"
@@ -79,16 +78,12 @@ def _listed_expirations(expirations: list[date], asof: datetime) -> dict:
     }
 
 
-def _scan(provider, payload: dict, asof: datetime, *, clock=_now, diagnostics=True) -> dict:
+def _scan(provider, payload: dict, asof: datetime, *, clock=_now) -> dict:
     # Delaying model imports lets the workbench report provider setup problems
     # independently of whether the numerical dependencies have been installed.
     from engine import scan
 
-    result = scan(provider, asof=asof, clock=clock, **payload).to_dict()
-    if diagnostics and result["error_code"] == "LIVE_DATA_UNAVAILABLE" and isinstance(provider, FutuMarketData):
-        diagnostics = provider.coverage(payload["symbol"], payload["expiry"], payload["kind"])
-        result["warnings"] = [*result["warnings"], *diagnostics]
-    return result
+    return scan(provider, asof=asof, clock=clock, **payload).to_dict()
 
 
 def _scan_input(payload: object) -> dict:
@@ -180,25 +175,6 @@ def create_server(port: int = 8766, *, provider_factory=TradierMarketData, clock
                 code = HTTPStatus.OK if result["status"] == "ok" else HTTPStatus.SERVICE_UNAVAILABLE
                 self._json(code, result)
                 return
-            if url.path == "/api/indicative":
-                from data.alpaca import indicative_chain
-
-                try:
-                    values = parse_qs(url.query, max_num_fields=8)
-                    symbol = _symbol(values.get("symbol", [None])[0])
-                    expiry = date.fromisoformat(values.get("expiry", [""])[0])
-                    result = indicative_chain(symbol, expiry)
-                except MarketDataError as exc:
-                    self._json(HTTPStatus.SERVICE_UNAVAILABLE, {
-                        "status": "error", "source": "Alpaca indicative", "message": str(exc),
-                    })
-                except ValueError:
-                    self._json(HTTPStatus.BAD_REQUEST, {
-                        "status": "error", "source": "Alpaca indicative", "message": "Enter a valid symbol and date.",
-                    })
-                else:
-                    self._json(HTTPStatus.OK, result)
-                return
             if url.path != "/api/expirations":
                 self._error(HTTPStatus.NOT_FOUND, "NOT_FOUND", "This workbench route does not exist.")
                 return
@@ -278,7 +254,7 @@ def create_server(port: int = 8766, *, provider_factory=TradierMarketData, clock
             except ValueError as exc:
                 self._error(HTTPStatus.BAD_REQUEST, "INVALID_SCAN_REQUEST", str(exc))
 
-        def _run_scan(self, settings: dict, *, diagnostics=True) -> dict:
+        def _run_scan(self, settings: dict) -> dict:
             provider = provider_factory()
             asof = clock()
             if run_scan is not None:
@@ -286,7 +262,7 @@ def create_server(port: int = 8766, *, provider_factory=TradierMarketData, clock
             if isinstance(provider, TradierMarketData):
                 from data.enriched import EnrichedMarketData
                 provider = EnrichedMarketData(primary=provider)
-            return _scan(provider, settings, asof, clock=clock, diagnostics=diagnostics)
+            return _scan(provider, settings, asof, clock=clock)
 
         def _run_prototype(self, settings: dict) -> dict:
             provider = provider_factory()
@@ -300,7 +276,7 @@ def create_server(port: int = 8766, *, provider_factory=TradierMarketData, clock
             results = []
             for symbol in symbols:
                 try:
-                    result = self._run_scan({"symbol": symbol, **settings}, diagnostics=False)
+                    result = self._run_scan({"symbol": symbol, **settings})
                 except MarketDataError as exc:
                     result = {
                         "status": "error", "source": _SOURCE,

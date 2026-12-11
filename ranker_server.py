@@ -1,49 +1,90 @@
 """Loopback-only options research HTTP entry point."""
 import argparse
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import datetime, timezone
+from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import logging
-import os
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from threading import Lock, Timer
 import webbrowser
 
 from ranker_demo import DEMO_NOW, DemoFeed
 from ranker_engine import ET, review_position, scan
-from ranker_types import FeedUnavailable
+from ranker_types import FeedUnavailable, ticker
 
 
 ROOT = Path(__file__).resolve().parent
 DASHBOARD = ROOT / "dashboard"
 ROUTES = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
           "/styles.css": ("styles.css", "text/css")}
-ANALYSIS = {"/api/scan": scan, "/api/position": review_position}
 SCAN_LOCK = Lock()
 LOG = logging.getLogger(__name__)
-CONFIG_KEYS = frozenset({"OPEND_REALTIME_STOCK_AND_OPTIONS", "OPEND_DELIVERABLES_FILE"})
 
 
-def _load_local_config():
+def _read_tradier_token():
     path = ROOT / ".env"
-    if not path.is_file():
-        return
-    for line in path.read_text(encoding="utf-8-sig").splitlines():
-        key, separator, value = line.partition("=")
-        key = key.strip()
-        if separator and key in CONFIG_KEYS:
-            os.environ.setdefault(key, value.strip().strip("\"'"))
+    try:
+        lines = path.read_text(encoding="utf-8-sig").splitlines()
+    except (OSError, UnicodeError):
+        raise FeedUnavailable("Open the local .env file and set TRADIER_TOKEN.") from None
+    values = [value.strip() for line in lines for key, delimiter, value in [line.partition("=")]
+              if delimiter and key.strip() == "TRADIER_TOKEN"]
+    if len(values) != 1:
+        raise FeedUnavailable("Use a single TRADIER_TOKEN line in the local .env file.")
+    token = values[0]
+    if len(token) >= 2 and token[0] in "\"'" and token[-1] == token[0]:
+        token = token[1:-1]
+    if not token or not all(33 <= ord(character) <= 126 for character in token):
+        raise FeedUnavailable("Set TRADIER_TOKEN to your Tradier key in the local .env file.")
+    return token
+
+
+def _history_audit(feed, request, *, clock):
+    from ranker_data.stock_history import audit_history
+
+    symbol = ticker(str(request.get("symbol", "")))
+    path = ROOT / "data" / ".cache" / "history" / f"{symbol}.csv"
+    return audit_history(feed.provider, symbol, clock(), stooq_csv=path if path.is_file() else None).report()
+
+
+ANALYSIS = {"/api/scan": scan, "/api/position": review_position, "/api/history-audit": _history_audit}
+
+
+@lru_cache(maxsize=1)
+def _provider_for(token):
+    from ranker_data.tradier import TradierFeed
+
+    return TradierFeed(token)
+
+
+def _record_chain(chain):
+    directory = ROOT / "data" / ".cache" / "tradier"
+    temporary = None
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        with NamedTemporaryFile(mode="w", encoding="utf-8", dir=directory, prefix="chain-",
+                                suffix=".tmp", delete=False) as capture:
+            temporary = Path(capture.name)
+            json.dump(asdict(chain), capture, default=lambda value: value.isoformat(), allow_nan=False)
+        temporary.replace(temporary.with_suffix(".json"))
+    except OSError:
+        raise FeedUnavailable("The local Tradier chain capture could not be saved.") from None
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
 
 
 class LiveFeed:
     def __init__(self):
-        from ranker_data.opend import OpenDFeed
-
-        self.provider = OpenDFeed()
+        self.provider = _provider_for(_read_tradier_token())
+        self.environment = self.provider.credentials()
 
     def fetch(self, symbol, start, end):
         chain = self.provider.fetch(symbol, start, end)
+        _record_chain(chain)
         path = ROOT / "data" / ".cache" / "events.json"
         if not path.is_file():
             return chain
@@ -58,6 +99,11 @@ class LiveFeed:
         return replace(chain, events=result.events, warnings=(*chain.warnings, *result.warnings))
 
     def history(self, symbol, asof):
+        fallback = ROOT / "data" / ".cache" / "history" / f"{ticker(symbol)}.csv"
+        if fallback.is_file():
+            from ranker_data.stock_history import audit_history
+
+            return audit_history(self.provider, symbol, asof, stooq_csv=fallback).bars
         return self.provider.history(symbol, asof)
 
 
@@ -117,13 +163,15 @@ class Handler(BaseHTTPRequestHandler):
         if not SCAN_LOCK.acquire(blocking=False):
             return self._json(409, {"error": "A scan is already running."})
         try:
-            if request.get("demo") is True:
+            if request.get("demo") is True and self.path != "/api/history-audit":
                 feed = DemoFeed()
                 clock = lambda: DEMO_NOW
             else:
                 feed = LiveFeed()
                 clock = lambda: datetime.now(timezone.utc)
             result = ANALYSIS[self.path](feed, request, clock=clock)
+            if isinstance(feed, LiveFeed):
+                result["environment"] = feed.environment
         except ValueError as exc:
             return self._json(400, {"error": str(exc)})
         except FeedUnavailable as exc:
@@ -141,7 +189,6 @@ def main():
     parser.add_argument("--port", type=int, default=8767)
     parser.add_argument("--open", action="store_true")
     args = parser.parse_args()
-    _load_local_config()
     with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
         url = f"http://127.0.0.1:{server.server_port}/"
         print(f"Options Selling Ranker · {url}", flush=True)

@@ -21,6 +21,7 @@ from data.feeds import Bars, ChainSnapshot, DataUnavailable, OptionQuote
 
 SOURCE = "Tradier production"
 _BASE = "https://api.tradier.com/v1/markets/"
+_MARKET_PATHS = frozenset({"quotes", "history", "options/expirations", "options/chains"})
 _SYMBOL = re.compile(r"^[A-Z]{1,6}$")
 
 
@@ -92,6 +93,8 @@ class TradierMarketData:
         self._opener = opener
 
     def _get(self, path, params):
+        if path not in _MARKET_PATHS:
+            raise ValueError("Tradier request is outside the read-only market-data allowlist.")
         if not self._token:
             raise TradierUnavailable("Set TRADIER_API_TOKEN in the terminal before starting Optionism.ai.", "TRADIER_TOKEN_MISSING")
         request = Request(_BASE + path + "?" + urlencode(params), headers={

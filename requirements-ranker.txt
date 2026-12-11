@@ -1,2 +1,1 @@
 -r requirements-v2.txt
-moomoo-api==10.12.7208

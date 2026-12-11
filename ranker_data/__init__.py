@@ -1,1 +1,1 @@
-"""Read-only OpenD market data adapter."""
+"""Read-only market data for the options ranker."""

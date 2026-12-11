@@ -228,23 +228,20 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.valid_host() or self.headers.get('Origin') not in (None,f'http://127.0.0.1:{self.server.server_port}'):
             return self.send(403,{'error':'Local same-origin requests only'})
-        if self.path not in ('/api/scan','/api/live','/api/research','/api/futu'): return self.send(404,{'error':'Not found'})
+        if self.path not in ('/api/scan','/api/research'): return self.send(404,{'error':'Not found'})
         try:
             need(self.headers.get_content_type()=='application/json','Content-Type must be application/json')
             n = integer(int(self.headers.get('Content-Length','0')),1,LIMIT)
             payload = json.loads(self.rfile.read(n))
-            if self.path in ('/api/live','/api/research','/api/futu'):
+            if self.path == '/api/research':
                 if (self.headers.get('Origin') != f'http://127.0.0.1:{self.server.server_port}'
                         and self.headers.get('Sec-Fetch-Site') != 'same-origin'):
                     return self.send(403,{'error':'Use the local scanner page to request provider data'})
-                from massive_feed import run_live
                 from free_research import research
-                from futu_probe import probe
                 if not LIVE_LOCK.acquire(blocking=False):
                     return self.send(429,{'error':'A provider request is already running'})
                 try:
-                    action = {'/api/live':run_live,'/api/research':research,'/api/futu':probe}[self.path]
-                    result = action(payload)
+                    result = research(payload)
                 except ImportError:
                     return self.send(503,{'error':'Install live dependencies with python -m pip install -r requirements.txt'})
                 finally:

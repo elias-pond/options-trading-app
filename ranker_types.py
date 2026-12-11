@@ -43,6 +43,8 @@ class Contract:
     quote_time: datetime | None  # older timestamp of the two book sides
     standard: bool | None  # verified standard 100-share deliverable
     source: str
+    bid_time: datetime | None = None
+    ask_time: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -57,6 +59,8 @@ class Chain:
     contracts: tuple[Contract, ...]
     events: tuple[Event, ...] | None = None  # None means unverified coverage.
     warnings: tuple[str, ...] = ()
+    stock_bid_time: datetime | None = None
+    stock_ask_time: datetime | None = None
 
 
 class MarketFeed(Protocol):

@@ -12,9 +12,9 @@ This is a **new engine added alongside the existing v1 files**. Do NOT modify,
 rename, delete or reformat any of these existing v1 files — they have their own
 tests that must keep passing:
 
-    scanner.py  wheel.py  massive_feed.py  free_research.py  futu_probe.py
+    scanner.py  wheel.py  massive_feed.py  free_research.py
     cboe_audit.py  demo.json  scanner.html  snapshot.html  replay.html
-    test_scanner.py  test_free.py  test_live.py  test_futu.py  README.md  HANDOFF.md
+    test_scanner.py  test_free.py  test_live.py  README.md  HANDOFF.md
     docs/  browser-tests/
 
 New code lives only in these new packages:
@@ -30,9 +30,8 @@ New code lives only in these new packages:
 
 1. **$0 data budget.** No paid feeds, paid subscriptions, or funding transfers.
    The owner may sign in to a provider for free, entitled market data.
-2. **Read-only, local.** Quote-only OpenD access is allowed. No trading API, no order placement, no Robinhood
-   integration, no deployment, no exposing the loopback server beyond
-   `127.0.0.1`.
+2. **Read-only, local.** Use the Tradier market-data API for live ranker quotes.
+   The ranker binds to `127.0.0.1` and permits only approved market-data GET requests.
 3. **Never silently relax a filter.** Returning "no trade" is a valid and
    correct output. A rejected candidate must always carry a machine-readable
    reason.
@@ -177,19 +176,18 @@ as an error and leave rankings empty.
 
 ## Local v2 workbench
 
-From the checkout root, install the model and OpenD client dependencies and
-launch the separate v2 workbench:
+Install the model dependencies from the checkout root and launch the separate v2 workbench.
 
 ```sh
-python -m pip install -r requirements-v2.txt -r requirements-futu.txt
+python -m pip install -r requirements-v2.txt
 python -m strategy.workbench
 ```
 
-Open http://127.0.0.1:8766/. If using Futu or Moomoo, sign in privately in
-OpenD and keep it on 127.0.0.1:11111. The workbench can read listed expirations
-and report quote diagnostics. Live rankings require separately verified
-entitlement, quote clocks, and contract deliverables. Account inputs stay in
-the browser session and are submitted only to the local process.
+Open http://127.0.0.1:8766/. With a production Tradier token in its environment,
+the workbench can read listed expirations and report quote diagnostics. Live rankings
+require verified entitlements, quote clocks, and contract deliverables. Account
+inputs go to the local process from the browser session. See the project README
+for the current Windows ranker setup.
 
 ## Required public API — `data/feeds.py`
 

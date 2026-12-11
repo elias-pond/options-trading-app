@@ -2,7 +2,7 @@
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Wheel Lab | Contract Scanner</title>
 <style>
 :root{color-scheme:dark;background:#0a0a0a;color:#eee;font:15px system-ui}*{box-sizing:border-box}body{max-width:1200px;padding:24px;margin:auto}h1{font-size:clamp(2.4rem,7vw,5rem);letter-spacing:-.075em;margin:.3rem 0}h2{margin:1.6rem 0 .5rem}p,small{color:#bbb;line-height:1.5}a{color:#eee}fieldset{margin:24px 0;border:1px solid #555;padding:16px;display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px}legend{padding:0 8px}label{display:grid;gap:4px}label.check{display:flex;align-items:center;gap:10px}input,button{font:inherit;border:1px solid #777;background:#151515;color:#fff;padding:8px;border-radius:3px;max-width:100%}button{cursor:pointer;margin:4px 8px 4px 0}button.primary{background:#eee;color:#111;font-weight:700}button:disabled{opacity:.45;cursor:wait}output{display:block;margin:16px 0;background:#151515;border:1px solid #555;padding:16px;white-space:pre-wrap;overflow-wrap:anywhere}li{margin:.35rem 0}.table{overflow:auto}table{border-collapse:collapse;width:100%;text-align:left}th,td{padding:8px;border-bottom:1px solid #444;vertical-align:top}td:first-child{font-family:monospace}summary{cursor:pointer}footer{margin-top:32px}</style>
-<body><header><small>WHEEL LAB / READ-ONLY MARKET SCANNER</small><h1>Contract scanner</h1><p>Check Futu OpenD quote readiness or research one ticker for $0 with Massive Basic end-of-day data. No trading endpoints or order entry.</p></header>
+<body><header><small>WHEEL LAB / READ-ONLY MARKET SCANNER</small><h1>Contract scanner</h1><p>Research one ticker with Massive Basic end-of-day data or run the synthetic fixture. Open the Tradier ranker with Start-Ranker.cmd for current quotes.</p></header>
 <form id="form"><fieldset><legend>Scan parameters</legend>
 <label>Watchlist, up to five tickers<input id="symbols" placeholder="Enter comma-separated tickers" required></label>
 <label>Expiration (1–7 days ahead)<input id="expiry" type="date" required></label>
@@ -13,8 +13,8 @@
 <label>25% gap loss budget (% of equity)<input id="gap" type="number" value="5" min="0" max="100" step="0.01" required></label>
 <label>Estimated fees ($ per contract)<input id="fee" type="number" value="0.10" min="0" max="100" step="0.01" required></label>
 <label class="check"><input id="attest" type="checkbox" required>I have no open short options and any entered shares are unencumbered.</label></fieldset>
-<button class="primary" type="submit" value="futu">Check Futu OpenD</button><button type="submit" value="research">Run $0 end-of-day research</button><button type="button" id="fixture">Run synthetic fixture</button><details><summary>Already have real-time data?</summary><p>Use only if your key already includes entitled real-time stock and options quotes. No subscription is needed to run research.</p><button type="submit" value="live">Scan Massive quotes</button></details></form>
-<output id="status" role="status">Not scanned. The Futu check requires OpenD on this computer. Research uses a Massive Basic key; the synthetic fixture needs no key.</output>
+<button class="primary" type="submit">Run $0 end-of-day research</button><button type="button" id="fixture">Run synthetic fixture</button></form>
+<output id="status" role="status">Not scanned. Research uses a Massive Basic key. The synthetic fixture is available offline.</output>
 <section id="research" hidden><h2>End-of-day contract worksheet</h2><p>These thresholds use a prior close, not current market data. They are not quotes, entry signals, or recommendations. No option quotes, spreads, sizes, or delta were checked.</p><div class="table" id="worksheet"></div></section>
 <section id="results" hidden><h2>Coverage</h2><ul id="coverage"></ul>
 <h2>Ranked candidates</h2><p id="none" hidden>No eligible contract in this scan.</p><div class="table" id="eligible"></div>
@@ -42,10 +42,6 @@ function renderResearch(r){
  el('research').hidden=false;
 }
 function render(r){
- if(r.state.startsWith('FUTU OPEND DIAGNOSTIC')){
-  el('status').textContent=`${r.state}\nOpenD: ${r.session}\n${r.symbol} stock: ${r.stock}\n${r.option_code||'Option'}: ${r.option}\n${r.limit}`;
-  return;
- }
  if(r.counts.thresholds!==undefined)return renderResearch(r);
  el('status').textContent=`${r.state}\nAs of ${r.asof}. ${r.counts.edge_eligible} eligible. Refresh manually for a new scan.`;
  el('coverage').replaceChildren(...(r.coverage||[{symbol:'SYN',status:'Synthetic fixture only. No market or account coverage.'}]).map(c=>text('li',`${c.symbol}: ${c.status}${c.received==null?'':` · ${c.received} received · ${c.fresh_validated} fresh and validated · stock midpoint ${usd(c.spot_cents)} at ${c.stock_quote_at} · ${c.model}`}`)));
@@ -66,8 +62,7 @@ async function run(job){
 }
 el('form').onsubmit=e=>{
  e.preventDefault(); const held=el('held').value.trim().toUpperCase();
- const endpoint=({live:'/api/live',futu:'/api/futu',research:'/api/research'})[e.submitter?.value]||'/api/futu';
- run(()=>request(endpoint,{symbols:el('symbols').value.trim().toUpperCase().split(/[\s,]+/),expiry:el('expiry').value,portfolio:{settled_cash_cents:amount('cash'),position:held?{symbol:held,shares:100}:null},settings:{cap_bp:amount('cap'),reserve_bp:amount('reserve'),gap_budget_bp:amount('gap'),fee_cents:amount('fee')}}));
+ run(()=>request('/api/research',{symbols:el('symbols').value.trim().toUpperCase().split(/[\s,]+/),expiry:el('expiry').value,portfolio:{settled_cash_cents:amount('cash'),position:held?{symbol:held,shares:100}:null},settings:{cap_bp:amount('cap'),reserve_bp:amount('reserve'),gap_budget_bp:amount('gap'),fee_cents:amount('fee')}}));
 };
 el('fixture').onclick=()=>run(async()=>request('/api/scan',await request('/api/demo')));
 </script></body></html>
