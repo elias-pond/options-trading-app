@@ -1,0 +1,11 @@
+{
+  "edge_risk_weight": 0.7,
+  "premium_yield_weight": 0.3,
+  "default_max_dte": 7,
+  "max_abs_delta": 0.45,
+  "min_open_interest": 100,
+  "max_relative_spread": 0.25,
+  "max_quote_age_seconds": 120,
+  "premium_yield_goal": 0.50,
+  "max_validated_drawdown": 0.50
+}
