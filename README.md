@@ -4,7 +4,7 @@ Double-click **Setup-Ranker.cmd**, then **Start-Ranker.cmd** on Windows. The das
 
 Live ranking requires moomoo OpenD running on port 11111 and verified quote coverage. See [DATA_AUDIT.md](DATA_AUDIT.md) for permissions, costs and history gaps. See [DECISIONS.md](DECISIONS.md) for model assumptions and [RESEARCH.md](RESEARCH.md) for validation status. Run offline tests with `.venv\Scripts\python.exe -m unittest discover`.
 
-After verifying both quote permissions in OpenD, set `OPEND_REALTIME_STOCK_AND_OPTIONS=confirmed` and `OPEND_DELIVERABLES_FILE=data/.cache/deliverables.json` in the local `.env`. The deliverables file maps each option code to an object with `standard_100_shares: true`, `checked_at` as an ISO date and independent `evidence`. The app requires an explicit offset or epoch for both quote sides. Keep market-data captures under `data/.cache/`. A [local calendar](ranker_signals/README.md) supports sourced earnings and dividend warnings.
+After verifying both quote permissions in OpenD, set `OPEND_REALTIME_STOCK_AND_OPTIONS=confirmed` and `OPEND_DELIVERABLES_FILE=data/.cache/deliverables.json` in the local `.env`. The deliverables file maps each option code to an object with `standard_100_shares: true`, `checked_at` as an ISO date and independent `evidence`. The quote adapter preserves the order-book receipt times from OpenD and requires an explicit offset or epoch for both sides. Run the live check during the U.S. options session. Keep market-data captures under `data/.cache/`. A [local calendar](ranker_signals/README.md) supports sourced earnings and dividend warnings.
 
 ## Legacy Wheel Lab scanner
 

@@ -18,6 +18,7 @@ import re
 import tempfile
 from dataclasses import asdict
 from datetime import date, datetime, timedelta, timezone
+from importlib import import_module
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -102,6 +103,26 @@ def _book(book, code, now):
         return None
 
 
+def _unpack_order_book(query, response):
+    status, message, book = query.unpack_rsp(response)
+    if status != 0:
+        return status, message, book
+    for side, field in (('bid', 'svrRecvTimeBidTimestamp'), ('ask', 'svrRecvTimeAskTimestamp')):
+        if response.s2c.HasField(field):
+            book[f'svr_recv_time_{side}_timestamp'] = getattr(response.s2c, field)
+    return status, message, book
+
+
+def _get_timestamped_order_book(ctx, code, *, num=1):
+    """Retain the epoch fields discarded by the pinned moomoo Python wrapper."""
+    if not type(ctx).__module__.startswith('moomoo.'):
+        return ctx.get_order_book(code, num=num)
+    query = import_module('moomoo.quote.quote_query').OrderBookQuery
+    processor = ctx._get_sync_query_processor(query.pack_req, lambda response: _unpack_order_book(query, response))
+    status, message, book = processor(code=code, num=num, conn_id=ctx.get_sync_conn_id())
+    return status, book if status == 0 else message
+
+
 class OpenDFeed:
     """Reads a bounded option chain and adjusted daily bars from localhost OpenD."""
     def __init__(self):
@@ -115,6 +136,8 @@ class OpenDFeed:
                 import futu as api
             except ImportError as exc:
                 raise FeedUnavailable('Install the moomoo or futu OpenD Python SDK.') from exc
+        except OSError as exc:
+            raise FeedUnavailable('The moomoo SDK could not open its Windows log directory. Start the ranker from Windows Explorer.') from exc
         try:
             return api, api.OpenQuoteContext(host='127.0.0.1', port=11111)
         except Exception as exc:
@@ -124,12 +147,19 @@ class OpenDFeed:
         if method not in ALLOWED:
             raise ValueError('OpenD method is not allowed')
         try:
-            result = getattr(ctx, method)(*args, **kwargs)
+            if method == 'get_order_book':
+                result = _get_timestamped_order_book(ctx, *args, **kwargs)
+            else:
+                result = getattr(ctx, method)(*args, **kwargs)
         except Exception as exc:
             raise FeedUnavailable('OpenD quote request failed: ' + method) from exc
         if method == 'close':
             return None
         if not isinstance(result, tuple) or result[0] != 0:
+            if method == 'get_option_chain' and isinstance(result, tuple) and len(result) >= 2:
+                detail = str(result[1]).casefold()
+                if any(keyword in detail for keyword in ('permission', 'entitlement', 'quote right', 'authority')):
+                    raise FeedUnavailable('OpenD denied U.S. options market-data permission. Check OPRA access in the OpenD quote-permissions screen.')
             raise FeedUnavailable('OpenD denied or could not complete ' + method)
         return result[1:]
 

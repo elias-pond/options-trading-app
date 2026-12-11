@@ -6,7 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from ranker_data.opend import OpenDFeed, _book, _qualified
+from ranker_data.opend import OpenDFeed, _book, _qualified, _unpack_order_book
 from ranker_types import FeedUnavailable
 
 UTC = timezone.utc
@@ -65,6 +65,21 @@ class AdapterTest(unittest.TestCase):
         self.assertIsNone(_book(book, 'US.AAPL', now))
         book['svr_recv_time_bid'] = now.replace(tzinfo=None).isoformat()
         self.assertIsNone(_book(book, 'US.AAPL', now))
+
+    def test_raw_order_book_retains_epoch_fields(self):
+        now = datetime.now(UTC)
+        received = now.timestamp() - 1
+        book = {'code': 'US.AAPL', 'Bid': [(1, 2)], 'Ask': [(2, 3)]}
+        query = SimpleNamespace(unpack_rsp=lambda response: (0, '', book))
+        event = SimpleNamespace(HasField=lambda field: True,
+                                svrRecvTimeBidTimestamp=received, svrRecvTimeAskTimestamp=received)
+        _, _, decoded = _unpack_order_book(query, SimpleNamespace(s2c=event))
+        self.assertEqual(_book(decoded, 'US.AAPL', now)[-1], datetime.fromtimestamp(received, UTC))
+
+    def test_option_denial_is_specific(self):
+        self.fake.get_option_chain = lambda *args, **kwargs: (-1, 'No market permission')
+        with self.assertRaisesRegex(FeedUnavailable, 'OpenD denied U.S. options market-data permission'):
+            self.feed.fetch('AAPL', date(2026, 12, 10), date(2026, 12, 17))
     def test_history_adjusted_and_completed(self):
         bars = self.feed.history('AAPL', datetime(2026,12,10,17,tzinfo=UTC))
         self.assertTrue(bars.adjusted)
