@@ -26,6 +26,7 @@ from ranker_types import Chain, Contract, FeedUnavailable, ticker
 
 UTC = timezone.utc
 CACHE = Path(__file__).resolve().parent.parent / 'data' / '.cache' / 'opend'
+ROOT = CACHE.parents[2]
 ALLOWED = frozenset({'get_option_chain', 'get_market_snapshot', 'subscribe',
                      'get_order_book', 'unsubscribe', 'request_history_kline', 'close'})
 
@@ -60,7 +61,7 @@ def _qualified(now):
     if not path:
         return set()
     try:
-        data = json.loads(Path(path).read_text(encoding='utf-8'))
+        data = json.loads((ROOT / path).read_text(encoding='utf-8'))
         result = set()
         for code, entry in data.items():
             checked = date.fromisoformat(entry['checked_at'])
@@ -149,7 +150,7 @@ class OpenDFeed:
         if (end - start).days >= 300:
             raise FeedUnavailable('OpenD chain request exceeds 10 windows per 30 seconds.')
         now = datetime.now(UTC)
-        record = {'symbol': symbol, 'start': start, 'end': end, 'observed_at': now,
+        record = {'symbol': symbol, 'start': start, 'end': end, 'requested_at': now,
                   'chains': [], 'snapshots': [], 'books': {}, 'error': None}
         ctx = None
         try:
@@ -169,9 +170,14 @@ class OpenDFeed:
                 record['snapshots'].extend(_rows(self._call(ctx, 'get_market_snapshot', codes[i:i+400])[0]))
             by_code = {str(x.get('code')): x for x in record['snapshots']}
             stock = by_code.get(underlying, {})
-            spot = _num(stock.get('last_price'))
+            snapshot_spot = _num(stock.get('last_price'))
             # Book requests are deliberately bounded. Snapshot prices do not prove freshness.
-            selected = sorted(record['chains'], key=lambda r: (abs((_num(r.get('strike_price')) or spot or 0) - (spot or 0)), str(r.get('code'))))[:60]
+            qualified = _qualified(now)
+            selected = sorted(record['chains'], key=lambda row: (
+                str(row.get('code')) not in qualified,
+                abs((_num(row.get('strike_price')) or snapshot_spot or 0) - (snapshot_spot or 0)),
+                str(row.get('code')),
+            ))[:60]
             books = {}
             for code in [underlying] + [str(x['code']) for x in selected if x.get('code')]:
                 try:
@@ -186,7 +192,6 @@ class OpenDFeed:
                         self._call(ctx, 'unsubscribe', [code], [api.SubType.ORDER_BOOK])
                     except FeedUnavailable:
                         pass
-            qualified = _qualified(datetime.now(UTC))
             contracts = []
             for row in record['chains']:
                 code = str(row.get('code', ''))
@@ -212,19 +217,22 @@ class OpenDFeed:
                     _num(snap.get('option_delta')), iv / 100 if iv is not None and iv > 0 else None,
                     b[4] if b else None, True if code in qualified else None, 'opend'))
             stockbook = books.get(underlying)
-            warnings = ['OpenD deliverables are unverified; a 100 multiplier alone is insufficient.',
-                        'Order books limited to 60 contracts nearest the underlying price.',
-                        'Provider receipt clocks without explicit offsets or epoch cannot establish quote freshness.',
-                        'Earnings and ex-dividend event coverage is unavailable.']
+            spot = (stockbook[0] + stockbook[1]) / 2 if stockbook else None
+            warnings = ['OpenD order-book coverage is limited to 60 contracts per ticker.']
+            if not any(c.standard for c in contracts):
+                warnings.append('OpenD returned no independently qualified standard deliverables.')
+            if stockbook is None or not any(c.quote_time for c in contracts):
+                warnings.append('Current two-sided order-book quotes with explicit clocks are unavailable.')
             if os.environ.get('OPEND_REALTIME_STOCK_AND_OPTIONS') != 'confirmed':
                 warnings.append('US stock and OPRA real-time API entitlements not confirmed.')
             finish = datetime.now(UTC)
+            record['observed_at'] = finish
             live = (os.environ.get('OPEND_REALTIME_STOCK_AND_OPTIONS') == 'confirmed'
                     and stockbook is not None and 0 <= (finish - stockbook[4]).total_seconds() <= 30
                     and any(c.standard and c.quote_time and 0 <= (finish - c.quote_time).total_seconds() <= 30
                             for c in contracts))
             chain = Chain(symbol, spot, stockbook[1] if stockbook else None,
-                          stockbook[4] if stockbook else None, now, 'opend', 'verified' if live else 'unverified',
+                          stockbook[4] if stockbook else None, finish, 'opend', 'verified' if live else 'unverified',
                           tuple(contracts), None, tuple(warnings))
             record['normalized'] = asdict(chain)
             return chain

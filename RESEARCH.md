@@ -1,0 +1,14 @@
+# Research and validation log
+
+| Method | Status | Evidence |
+| --- | --- | --- |
+| HAR-RV with filtered historical simulation | Implemented default. Expected terminal spot is anchored to the observed underlying. | Passed deterministic and cutoff tests on offline inputs. An option replay with historical costs and calibration remains UNTESTED. [HAR model](https://academic.oup.com/jfec/article-abstract/7/2/174/856522) |
+| SVI-shaped quote fit | Diagnostic only. | A fitted smile describes option-implied volatility. The fit never changes physical probabilities or score. [SVI and static arbitrage](https://arxiv.org/abs/1204.0646) |
+| Log-HAR | Implemented challenger with a point-in-time cutoff and retransformation. | Synthetic tests passed. Historical market-data training and comparison remain UNTESTED. |
+| Gradient boosting and small quantile network | Optional model interfaces, with training-time availability checks. | The scikit-learn and PyTorch training paths still require installed dependencies and sourced inputs. No model was trained on market data. [Bali et al.](https://papers.ssrn.com/sol3/papers.cfm?abstract_id=3895984) |
+| Tiny Time Mixers and equal-weight blend | Optional research-only adapter for local IBM safetensors weights. Blend arithmetic tested. | Checkpoint execution remains UNTESTED. Brini reports a narrow QLIKE advantage over Log-HAR. Model selection here must measure seller P&L after costs and expiry probability calibration. [Brini](https://arxiv.org/abs/2607.05291) |
+| Text and calendar signals | Point-in-time local event warnings implemented. Optional FinBERT warning interface stays outside the score. | Model weights and timestamped historical text remain unavailable. The FinBERT weight license includes noncommercial terms. The primary source for arXiv 2608.26115 could not be verified in this audit. [FinBERT model card](https://huggingface.co/ProsusAI/finbert) |
+
+The offline replay records input hashes, quoted premiums, net outcomes, calibration and coverage. It is an expiry-settlement prototype for cash-secured puts. No historical experiment has established an edge or met the 50% drawdown threshold. Before promotion, lock the latest 12 months, verify independent 2020 and 2022 windows, validate execution and assignment, record the predeclared model comparisons and open the final holdout once. The 50% annual premium goal stays out of the trade filters.
+
+[Robinhood trading fees](https://robinhood.com/us/en/support/articles/trading-fees-on-robinhood/) · [Robinhood exercise and assignment](https://robinhood.com/us/en/support/articles/expiration-exercise-and-assignment/) · [ALFRED data vintages](https://fred.stlouisfed.org/docs/api/fred/alfred.html) · [EDGAR APIs](https://www.sec.gov/search-filings/edgar-application-programming-interfaces) · [FINRA short interest](https://developer.finra.org/catalog)

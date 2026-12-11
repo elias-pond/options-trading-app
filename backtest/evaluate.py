@@ -11,8 +11,11 @@ import hashlib
 import json
 import math
 from collections import defaultdict
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from uuid import uuid4
+
+from ranker_fees import option_fee
 
 
 def year_before(d):
@@ -42,18 +45,19 @@ def audit(rows):
             'caveat': 'Input rows only; dates do not establish trading-calendar completeness or quote time.'}
 
 
-def evaluate(rows, fee, capital):
+def evaluate(rows, fee, capital, *, phases=('development', 'holdout'), fee_asof=None):
     if not rows:
         raise ValueError('empty input')
-    if not math.isfinite(fee) or fee < 0 or not math.isfinite(capital) or capital <= 0:
+    if (fee is not None and (not math.isfinite(fee) or fee < 0)) or not math.isfinite(capital) or capital <= 0:
         raise ValueError('fee must be nonnegative and capital positive')
+    fee_asof = fee_asof or date.today()
     end = max(date.fromisoformat(r['date']) for r in rows)
     holdout = year_before(end)
     groups = defaultdict(list)
     for r in rows:
         groups[(r['date'], r['act_symbol'])].append(r)
     report = {}
-    for phase in ('development', 'holdout'):
+    for phase in phases:
         for method in ('ranker', 'delta_030'):
             pnls, premiums, weekly, forecasts, buy_hold = [], [], defaultdict(float), [], []
             skipped = defaultdict(int)
@@ -93,14 +97,30 @@ def evaluate(rows, fee, capital):
                     continue
                 previous_expiry = expiry
                 selections.append({'date': ds, 'symbol': symbol, 'expiration': str(expiry), 'strike': strike})
+                premium = bid * 100
+                premiums.append(premium)
+                exit_ask = number(row, 'exit_ask')
+                if exit_ask is not None:
+                    exit_day = date.fromisoformat(row['exit_date'])
+                    if exit_ask <= 0 or not day < exit_day <= expiry:
+                        raise ValueError('A buyback requires a positive ask and a valid exit date.')
+                    previous_expiry = exit_day
+                    if fee is None:
+                        costs = option_fee(bid, sell=True, asof=fee_asof) + option_fee(exit_ask, sell=False, asof=fee_asof)
+                    else:
+                        costs = fee * 2
+                    pnl = premium - exit_ask * 100 - costs
+                    pnls.append(pnl)
+                    weekly[exit_day.isocalendar()[:2]] += pnl
+                    continue
                 if close is None or close <= 0:
                     unavailable_outcomes += 1
                     continue
-                premium = bid * 100
-                pnl = premium - max(strike-close, 0)*100 - fee*2
-                pnls.append(pnl); premiums.append(premium)
+                costs = fee * 2 if fee is not None else option_fee(bid, sell=True, asof=fee_asof)
+                pnl = premium - max(strike - close, 0) * 100 - costs
+                pnls.append(pnl)
                 buy_hold.append((close - spot) * 100)
-                weekly[day.isocalendar()[:2]] += pnl
+                weekly[expiry.isocalendar()[:2]] += pnl
                 probability = number(row, 'expiry_itm_probability')
                 if probability is not None and 0 <= probability <= 1:
                     forecasts.append((probability, float(close < strike)))
@@ -113,6 +133,7 @@ def evaluate(rows, fee, capital):
                 'unavailable_outcomes': unavailable_outcomes, 'selections': selections, 'no_trade': sum(skipped.values()),
                 'outcome_metrics_incomplete': unavailable_outcomes > 0,
                 'no_trade_reasons': dict(skipped), 'net_pnl': sum(pnls), 'gross_premium': sum(premiums),
+                'observed_net_return': sum(pnls) / capital,
                 'max_drawdown_on_closed_trades': drawdown, 'worst_week_pnl': min(weekly.values()) if weekly else None,
                 'brier_expiry_itm': sum((p-o)**2 for p,o in forecasts)/len(forecasts) if forecasts else None,
                 'calibration_count': len(forecasts), 'matched_100_share_buy_hold_pnl': sum(buy_hold) if buy_hold else None}
@@ -121,24 +142,42 @@ def evaluate(rows, fee, capital):
               'Expiry intrinsic settlement proxy assumes no early assignment; rows require affirmative no-dividend evidence.',
               'No intraday drawdown, taxes, exercise fees or share ownership are modeled.',
               'Matched buy-hold is 100 shares over each selected holding window, not continuous buy-and-hold; no stock costs or dividends.',
-              'Two per-contract fees are charged even at expiry, as a conservative cost assumption.',
+              'The default uses the current Robinhood opening fee and an expiry settlement proxy. An explicit flat fee override is applied twice.',
               'Coverage, quote provenance, calendar completeness, and out-of-sample performance are not established.']}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('csv', type=Path)
-    parser.add_argument('--fee-per-contract', type=float, default=0.65)
+    parser.add_argument('--fee-per-contract', type=float)
     parser.add_argument('--capital', type=float, default=100000)
     parser.add_argument('--audit-only', action='store_true')
     parser.add_argument('--output', type=Path)
+    parser.add_argument('--final-holdout', action='store_true')
     args = parser.parse_args()
     content = args.csv.read_bytes()
+    fingerprint = hashlib.sha256(content).hexdigest()
     rows = list(csv.DictReader(content.decode('utf-8-sig').splitlines()))
-    output = {'status': 'UNTESTED', 'audit': audit(rows)} if args.audit_only else evaluate(rows, args.fee_per_contract, args.capital)
-    output['experiment'] = {'input_sha256': hashlib.sha256(content).hexdigest(), 'fee_per_contract': args.fee_per_contract,
-                            'capital': args.capital, 'mode': 'audit' if args.audit_only else 'replay'}
+    if args.final_holdout:
+        if args.audit_only or not args.output or not rows or args.output.exists():
+            parser.error('The final holdout requires input rows and a new output file.')
+        ledger = Path(__file__).resolve().parents[1] / 'data' / '.cache' / 'holdouts'
+        ledger.mkdir(parents=True, exist_ok=True)
+        try:
+            with (ledger / f'{fingerprint}.json').open('x', encoding='utf-8') as entry:
+                json.dump({'input_sha256': fingerprint, 'output': str(args.output.resolve())}, entry)
+        except FileExistsError:
+            parser.error('The final holdout has already been opened for this input snapshot.')
+    phase = 'holdout' if args.final_holdout else 'development'
+    output = ({'status': 'UNTESTED', 'audit': audit(rows)} if args.audit_only else
+              evaluate(rows, args.fee_per_contract, args.capital, phases=(phase,)))
+    output['experiment'] = {'input_sha256': fingerprint, 'fee_per_contract': args.fee_per_contract,
+                            'capital': args.capital, 'mode': 'audit' if args.audit_only else phase,
+                            'recorded_at': datetime.now(timezone.utc).isoformat()}
     result = json.dumps(output, indent=2, sort_keys=True)
+    log = Path(__file__).resolve().parents[1] / 'data' / '.cache' / 'experiments'
+    log.mkdir(parents=True, exist_ok=True)
+    (log / f'{uuid4().hex}.json').write_text(result + '\n', encoding='utf-8')
     if args.output:
         args.output.write_text(result + '\n', encoding='utf-8')
     else:

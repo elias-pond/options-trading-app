@@ -59,6 +59,8 @@ def champion_gate(champion, challenger, *, holdout_start, holdout_end,
                 break
         if test.brier > max_brier or test.calibration_error > max_calibration_error:
             reasons.append(f"{year}: probability calibration threshold failed")
+        if test.brier > base.brier or test.calibration_error > base.calibration_error:
+            reasons.append(f"{year}: probability performance is weaker than the benchmark")
         if test.max_drawdown > max_drawdown or test.max_drawdown > base.max_drawdown:
             reasons.append(f"{year}: drawdown threshold failed")
         if test.net_return <= base.net_return + min_net_improvement:

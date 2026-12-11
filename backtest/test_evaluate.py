@@ -41,6 +41,14 @@ class EvaluationTests(unittest.TestCase):
         self.assertEqual(r['results']['development_ranker']['trades'], 0)
         self.assertEqual(r['results']['holdout_ranker']['trades'], 1)
 
+    def test_buyback_pays_ask_and_current_costs(self):
+        row = dict(date='2025-01-06', act_symbol='SPY', expiration='2025-01-10', strike='100',
+                   call_put='P', bid='2', ask='2.1', delta='-.30', spot='101', selected='1',
+                   dividend_status='none_through_expiry', exit_date='2025-01-09', exit_ask='.80')
+        report = evaluate([row], None, 100000)['results']['holdout_ranker']
+        self.assertAlmostEqual(report['net_pnl'], 119.91)
+        self.assertEqual(report['gross_premium'], 200)
+
 
 if __name__ == '__main__':
     unittest.main()

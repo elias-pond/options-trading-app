@@ -21,7 +21,7 @@ async function post(path, payload) {
 function parseShares(text) {
   const shares = {};
   for (const pair of text.split(',').map(x => x.trim()).filter(Boolean)) {
-    const match = /^([A-Za-z]+)\s*:\s*(\d+)$/.exec(pair);
+    const match = /^([A-Z][A-Z0-9]{0,7}(?:[.-][A-Z0-9]{1,3})?)\s*:\s*(\d+)$/i.exec(pair);
     if (!match) throw new Error('Enter shares as TICKER:number, separated by commas.');
     shares[match[1].toUpperCase()] = Number(match[2]);
   }
@@ -29,7 +29,26 @@ function parseShares(text) {
 }
 function optional(payload, key, id) { if ($(id).value !== '') payload[key] = Number($(id).value); }
 function resultCard(r) {
-  return `<article class="result"><div class="result-title"><h3>${esc(r.symbol)} <span>${esc(strategies[r.strategy] || r.strategy)} · ${esc(r.code)}</span></h3><span>SCORE ${esc(number(r.score))}</span></div><div class="metrics">${metric('Spot',money(r.spot))}${metric('Strike',money(r.strike))}${metric('Expiration',r.expiry)}${metric('Premium',money(r.premium))}${metric('Return on capital',pct(r.return_on_capital))}${metric('Annualized return',pct(r.annualized_return))}${metric('Annualized premium',pct(r.premium_annualized))}${metric('Breakeven',money(r.breakeven))}${metric('ITM probability',pct(r.itm_probability))}${metric('Expected profit',money(r.expected_profit))}${metric('CVaR 95%',money(r.cvar95))}${metric('Worst loss',money(r.worst_loss))}</div><p class="detail">${esc(r.why)}</p><p class="warnings">${(r.warnings || []).map(esc).join(' · ')}</p><div class="detail">Source: ${esc(r.source)} &nbsp; · &nbsp; Quote time: ${esc(r.quote_time)}</div></article>`;
+  return `<article class="result">
+    <div class="result-title"><h3>${esc(r.symbol)} <span>${esc(strategies[r.strategy])} · ${esc(r.code)}</span></h3><span>SCORE ${esc(number(r.score))}</span></div>
+    <div class="metrics">
+      ${metric('Underlying price', money(r.spot))}
+      ${metric('Strike', money(r.strike))}
+      ${metric('Expiration', r.expiry)}
+      ${metric('Gross premium at bid', money(r.premium))}
+      ${metric('Expected net P&L', money(r.expected_profit))}
+      ${metric('Expected return on capital', pct(r.return_on_capital))}
+      ${metric('Annualized expected return', pct(r.annualized_return))}
+      ${metric('Annualized gross premium', pct(r.premium_annualized))}
+      ${metric('Breakeven', money(r.breakeven))}
+      ${metric('ITM at expiration', pct(r.itm_probability))}
+      ${metric('95% CVaR loss', money(r.cvar95))}
+      ${metric('Worst loss', r.strategy === 'owned' ? 'Unbounded vs holding' : money(r.worst_loss))}
+    </div>
+    <p class="detail">${esc(r.why)}</p>
+    <p class="warnings">${(r.warnings || []).map(esc).join(' · ')}</p>
+    <div class="detail">${esc(r.source)} · ${esc(r.model)} · Quote time ${esc(r.quote_time)}</div>
+  </article>`;
 }
 $('scan-form').addEventListener('submit', async event => {
   event.preventDefault(); const output=$('scan-output'), status=$('scan-status'), button=event.submitter;
@@ -38,17 +57,34 @@ $('scan-form').addEventListener('submit', async event => {
     optional(payload,'max_strike','max-strike'); optional(payload,'capital_available','capital'); optional(payload,'max_per_stock','per-stock');
     if (payload.strategy === 'owned') { payload.shares=parseShares($('shares').value); if (!Object.keys(payload.shares).length) throw new Error('Enter available shares for owned-share covered calls.'); }
     button.disabled=true; status.textContent='SCANNING'; output.innerHTML='<div class="message">Running research scan…</div>';
-    const data=await post('/api/scan',payload); status.textContent=data.status_label || data.status || 'COMPLETE';
+    const data = await post('/api/scan', payload);
+    status.textContent = data.status === 'ok' ? (data.demo ? 'DEMO · UNTESTED' : 'UNTESTED') : 'DATA UNAVAILABLE';
+    status.title = data.status_label || '';
     const results=Array.isArray(data.results) ? data.results : [];
     const rejection=Object.entries(data.rejections || {}).map(([reason,count]) => `${esc(reason)}: ${esc(count)}`).join(' · ');
-    output.innerHTML=messages(data)+(results.length ? results.map(resultCard).join('') : '<div class="empty"><h3>No results to display</h3><p>Check the coverage and messages above before drawing conclusions.</p></div>')+(rejection ? `<div class="message"><strong>Rejections</strong><br>${rejection}</div>` : '');
+    const empty = data.status === 'ok' ? 'Nothing worth selling' : 'Quote or model coverage unavailable';
+    output.innerHTML = messages(data)
+      + (results.length ? results.map(resultCard).join('') : `<div class="empty"><h3>${empty}</h3></div>`)
+      + (rejection ? `<div class="message"><strong>Rejections</strong><br>${rejection}</div>` : '');
   } catch(error) { status.textContent='UNAVAILABLE'; output.innerHTML=`<div class="message">${esc(error.message)}</div>`; } finally { button.disabled=false; }
 });
 $('position-form').addEventListener('submit', async event => {
   event.preventDefault(); const output=$('position-output'), status=$('position-status'), button=event.submitter;
   const payload={symbol:$('position-symbol').value.trim().toUpperCase(),strategy:$('position-strategy').value,expiry:$('expiry').value,strike:Number($('strike').value),premium:Number($('premium').value),demo:$('position-demo').checked};
   try { button.disabled=true; status.textContent='REVIEWING'; output.innerHTML='<div class="message">Reviewing position…</div>';
-    const data=await post('/api/position',payload); status.textContent=data.status_label || data.status || 'COMPLETE';
-    output.innerHTML=messages(data)+`<article class="result"><div class="result-title"><h3>${esc(data.action || 'Review unavailable')}</h3><span>${esc(payload.symbol)}</span></div><p class="detail">${esc(data.explanation)}</p><div class="metrics">${metric('Opening premium',money(data.premium))}${metric('50% premium goal',money(payload.premium * .5))}${metric('Net close',money(data.net_close))}${metric('Hold vs close delta',money(data.hold_vs_close_delta))}</div><div class="detail">Source: ${esc(data.source)} &nbsp; · &nbsp; Quote time: ${esc(data.quote_time)}</div></article>`;
+    const data = await post('/api/position', payload);
+    status.textContent = payload.demo ? 'DEMO · UNTESTED' : 'UNTESTED';
+    status.title = data.status_label || '';
+    output.innerHTML = messages(data) + `<article class="result">
+      <div class="result-title"><h3>${esc(data.action || 'Review unavailable')}</h3><span>${esc(payload.symbol)}</span></div>
+      <p class="detail">${esc(data.explanation)}</p>
+      <div class="metrics">
+        ${metric('Opening premium collected', money(data.premium))}
+        ${metric('Estimated net P&L if closed', money(data.net_close))}
+        ${metric('Expected P&L of hold vs close', money(data.hold_vs_close_delta))}
+      </div>
+      <p class="warnings">${(data.warnings || []).map(esc).join(' · ')}</p>
+      <div class="detail">${esc(data.source)} · Quote time ${esc(data.quote_time)}</div>
+    </article>`;
   } catch(error) { status.textContent='UNAVAILABLE'; output.innerHTML=`<div class="message">${esc(error.message)}</div>`; } finally { button.disabled=false; }
 });

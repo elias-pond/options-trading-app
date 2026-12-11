@@ -1,0 +1,5 @@
+# Future launch checks
+
+- Obtain written permission from moomoo and any other data provider for collection, retention, non-display analysis, derived data, redisplay and third-party distribution. Check the OPRA and U.S. equity exchange agreements separately. Personal quote permissions alone do not establish redistribution rights. Keep OpenD captures, local calendars, positions and credentials private. [OPRA agreements](https://www.opraplan.com/document-library)
+- Ask a securities attorney to evaluate federal and state investment-adviser rules before offering paid rankings or position-specific recommendations. Include registration, any applicable exclusions, suitability of the publication model and performance advertising. Portfolio inputs and hold/close/roll suggestions make the adviser analysis material. [SEC investment adviser overview](https://www.sec.gov/resources-small-businesses/capital-raising-building-blocks/investment-advisers)
+- Review source, weight and content licenses independently. Public access to a transcript, model or dataset may carry different rights for commercial reuse and redistribution.
