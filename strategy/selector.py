@@ -338,14 +338,10 @@ def evaluate_candidate(*, symbol: str, expiry, kind: str, strike: float, bid: fl
         )
 
     # ---- score -----------------------------------------------------------
-    # Expected log growth is the compounding objective; the wheel term adds the
-    # value of the state we land in, expressed in the same dollars-per-NAV units
-    # so the two are commensurable.
+    # Rank by the physical-model expected log growth only.
     score = float("nan")
     if risk is not None and nav > 0:
         score = risk.expected_log_growth
-        if wheel is not None and math.isfinite(wheel.net_value):
-            score += wheel.net_value / nav
         if qualitative is not None:
             will = getattr(qualitative, "ownership_willingness", None)
             if will is not None and math.isfinite(float(will)) and kind == "P":
@@ -390,3 +386,4 @@ def rank_candidates(candidates, *, require_positive_score: bool = True
     eligible.sort(key=key)
     rejected.sort(key=lambda c: (len(c.rejections) > 0, c.identity()))
     return tuple(eligible), tuple(rejected)
+

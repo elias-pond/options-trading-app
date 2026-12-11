@@ -48,7 +48,7 @@ def _weighted_quantile_loss(pnl: np.ndarray, w: np.ndarray, alpha: float) -> flo
     order = np.argsort(pnl)
     p, ww = pnl[order], w[order]
     cdf = np.cumsum(ww) / ww.sum()
-    q = float(np.interp(alpha, cdf, p))
+    q = float(np.interp(1.0 - alpha, cdf, p))
     return float(max(0.0, -q))
 
 
@@ -168,3 +168,4 @@ def kelly_fraction(pnl: np.ndarray, weights: np.ndarray, *, nav: float,
             break
     f_star = 0.5 * (a + b)
     return float(max(0.0, min(max_fraction, f_star))) if growth(f_star) > growth(0.0) else 0.0
+

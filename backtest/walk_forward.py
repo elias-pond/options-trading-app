@@ -38,6 +38,7 @@ def walk_forward(
     *,
     min_train_periods: int,
     test_periods: int,
+    embargo_days: int = 7,
 ) -> Iterator[WalkForwardFold[T]]:
     """Yield disjoint test windows measured in distinct observation timestamps.
 
@@ -54,6 +55,8 @@ def walk_forward(
         if isinstance(value, bool) or not isinstance(value, int) or value < 1:
             raise ValueError(f"{name} must be a positive integer")
 
+    if isinstance(embargo_days, bool) or not isinstance(embargo_days, int) or embargo_days < 7:
+        raise ValueError("embargo_days must be at least 7")
     ordered = sorted(samples, key=lambda sample: sample.asof)
     groups = [
         (timestamp, tuple(group))
@@ -65,7 +68,7 @@ def walk_forward(
             sample
             for _, group in groups[:start]
             for sample in group
-            if sample.label_end < cutoff
+            if sample.label_end < cutoff - timedelta(days=embargo_days)
         )
         if len({sample.asof for sample in train}) < min_train_periods:
             continue

@@ -10,13 +10,20 @@ START = datetime(2026, 1, 5, 20, tzinfo=timezone.utc)
 
 def sample(day: int, label_end: int, payload: str) -> DatedSample[str]:
     return DatedSample(
-        START + timedelta(days=day),
-        START + timedelta(days=label_end),
+        START + timedelta(days=day * 10),
+        START + timedelta(days=label_end * 10),
         payload,
     )
 
 
 class WalkForwardTests(unittest.TestCase):
+    def test_seven_day_embargo_is_mandatory(self) -> None:
+        with self.assertRaises(ValueError):
+            list(walk_forward([], min_train_periods=1, test_periods=1, embargo_days=6))
+        rows = [DatedSample(START, START + timedelta(days=4), 'train'),
+                DatedSample(START + timedelta(days=10), START + timedelta(days=10), 'test')]
+        self.assertEqual(list(walk_forward(rows, min_train_periods=1, test_periods=1)), [])
+
     def test_excludes_labels_ending_at_or_after_test_start(self) -> None:
         data = [
             sample(0, 0, "available"),
